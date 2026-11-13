@@ -1,0 +1,48 @@
+@echo off
+rem Compila gpu-monitor.exe e cpu-monitor.exe com o MSVC e monta o pacote de instalacao:
+rem   build\                       executaveis compilados
+rem   dist\Monitores-<versao>\     pasta pronta para instalar (Instalar.cmd)
+rem   dist\Monitores-<versao>.zip  a mesma pasta compactada
+setlocal
+cd /d "%~dp0"
+set /p VERSION=<VERSION
+set "PKG=dist\Monitores-%VERSION%"
+
+where cl >nul 2>nul && goto :have_cl
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+if not defined VSDIR goto :no_cl
+call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
+where cl >nul 2>nul && goto :have_cl
+:no_cl
+echo MSVC nao encontrado. Instale o Visual Studio Build Tools.
+exit /b 1
+:have_cl
+
+if not exist build mkdir build
+set CFLAGS=/nologo /O2 /W4 /std:c17 /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /MT /Fobuild\
+set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib pdh.lib dwmapi.lib
+
+cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\common\mon.c /Fe:build\gpu-monitor.exe ^
+   /link /SUBSYSTEM:WINDOWS %LIBS% dxgi.lib dxguid.lib || exit /b 1
+
+cl %CFLAGS% src\cpu-monitor\cpu.c src\cpu-monitor\msr.c src\common\mon.c /Fe:build\cpu-monitor.exe ^
+   /link /SUBSYSTEM:WINDOWS %LIBS% powrprof.lib || exit /b 1
+
+copy /y third_party\IntelMSR\IntelMSR.bin build\ >nul
+del build\*.obj 2>nul
+
+rem ---- pacote
+if exist "%PKG%" rmdir /s /q "%PKG%"
+mkdir "%PKG%" || exit /b 1
+copy /y build\gpu-monitor.exe "%PKG%\" >nul || exit /b 1
+copy /y build\cpu-monitor.exe "%PKG%\" >nul || exit /b 1
+copy /y build\IntelMSR.bin    "%PKG%\" >nul || exit /b 1
+copy /y third_party\IntelMSR\COPYING "%PKG%\IntelMSR-LICENCA.txt" >nul || exit /b 1
+copy /y installer\* "%PKG%\" >nul || exit /b 1
+copy /y VERSION "%PKG%\" >nul || exit /b 1
+powershell -NoProfile -Command "Compress-Archive -Path '%PKG%' -DestinationPath '%PKG%.zip' -Force" || exit /b 1
+
+echo.
+echo OK: %PKG%\   (rode Instalar.cmd)
+echo     %PKG%.zip

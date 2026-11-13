@@ -1,0 +1,406 @@
+/* CPU Monitor para a bandeja do Windows 11.
+ *
+ * Uso: o kernel mantém, por processador lógico, os tempos acumulados ocioso,
+ * kernel e usuário (NtQuerySystemInformation, SystemProcessorPerformanceInformation,
+ * em 100 ns). Uso = 1 - Δocioso / (Δkernel + Δusuário). Exato no intervalo, sem filtro.
+ *
+ * Com o PawnIO instalado (driver aberto) lê os MSRs da Intel:
+ *   temperatura   IA32_THERM_STATUS / IA32_PACKAGE_THERM_STATUS + Tjmax
+ *   energia       RAPL (PKG/PP0_ENERGY_STATUS), Δjoules / Δt
+ *   frequência    APERF/MPERF (média efetiva no intervalo, só tempo ativo)
+ *   tensão        IA32_PERF_STATUS (VID) */
+#include "../common/mon.h"
+#include <winternl.h>
+#include <pdh.h>
+#include <pdhmsg.h>
+#include <powerbase.h>
+#include <shellapi.h>
+#include <psapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+#include "msr.h"
+
+#define MAXCPU MON_MAX_BARS
+
+#define MSR_PLATFORM_INFO          0x0CE
+#define MSR_MPERF                  0x0E7
+#define MSR_APERF                  0x0E8
+#define MSR_PERF_STATUS            0x198
+#define MSR_THERM_STATUS           0x19C
+#define MSR_TEMPERATURE_TARGET     0x1A2
+#define MSR_PACKAGE_THERM_STATUS   0x1B1
+#define MSR_RAPL_POWER_UNIT        0x606
+#define MSR_PKG_ENERGY_STATUS      0x611
+#define MSR_PP0_ENERGY_STATUS      0x639
+
+typedef struct {
+    LARGE_INTEGER IdleTime, KernelTime, UserTime, DpcTime, InterruptTime;
+    ULONG InterruptCount;
+} SPPI;
+
+typedef struct {
+    ULONG Number, MaxMhz, CurrentMhz, MhzLimit, MaxIdleState, CurrentIdleState;
+} PPI;
+
+typedef NTSTATUS (NTAPI *NtQSI_t)(ULONG, PVOID, ULONG, PULONG);
+
+static struct {
+    wchar_t name[128];
+    int     ncpu, ncore;
+    int     coreCpu[MAXCPU];          /* 1º processador lógico de cada núcleo físico */
+    double  baseMhz;
+    NtQSI_t ntqsi;
+    SPPI    prev[MAXCPU];
+    int     prevOk;
+
+    PDH_HQUERY   q;
+    PDH_HCOUNTER cPerf, cUtil;
+
+    MsrStatus msr;
+    double  tjmax, energyUnit, msrBaseMhz;
+    ULONG64 prevPkgE, prevPp0E, prevAperf[MAXCPU], prevMperf[MAXCPU];
+    int     prevPkgOk, prevPp0Ok, prevApOk[MAXCPU];
+
+    Field usage, cpu[MAXCPU], perf, util, freq, pkgTemp, coreTemp[MAXCPU];
+    Field pkgW, pp0W, vid, coreFreq[MAXCPU];
+} C;
+
+/* -------------------------------------------------------------- topologia */
+
+static void read_name(void)
+{
+    DWORD n = sizeof C.name;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                     L"ProcessorNameString", RRF_RT_REG_SZ, NULL, C.name, &n) != ERROR_SUCCESS)
+        wcscpy_s(C.name, 128, L"CPU");
+    /* tira espaços repetidos e "(R)"/"(TM)" */
+    wchar_t out[128]; int j = 0;
+    for (int i = 0; C.name[i] && j < 127; i++) {
+        if (!wcsncmp(C.name + i, L"(R)", 3)) { i += 2; continue; }
+        if (!wcsncmp(C.name + i, L"(TM)", 4)) { i += 3; continue; }
+        if (C.name[i] == L' ' && (j == 0 || out[j - 1] == L' ')) continue;
+        out[j++] = C.name[i];
+    }
+    while (j && out[j - 1] == L' ') j--;
+    out[j] = 0;
+    wcscpy_s(C.name, 128, out);
+}
+
+static void read_topology(void)
+{
+    C.ncpu = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    if (C.ncpu > MAXCPU) C.ncpu = MAXCPU;
+    C.ncore = 0;
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, NULL, &len);
+    BYTE *buf = malloc(len);
+    if (buf && GetLogicalProcessorInformationEx(RelationProcessorCore, (void *)buf, &len)) {
+        for (DWORD off = 0; off < len && C.ncore < MAXCPU;) {
+            SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *e = (void *)(buf + off);
+            GROUP_AFFINITY *g = &e->Processor.GroupMask[0];
+            unsigned long bit;
+            if (_BitScanForward64(&bit, g->Mask)) C.coreCpu[C.ncore++] = g->Group * 64 + (int)bit;
+            off += e->Size;
+        }
+    }
+    free(buf);
+    if (C.ncore == 0) for (int i = 0; i < C.ncpu; i++) C.coreCpu[C.ncore++] = i;
+
+    PPI ppi[MAXCPU];
+    if (CallNtPowerInformation(ProcessorInformation, NULL, 0, ppi, sizeof(PPI) * C.ncpu) == 0)
+        C.baseMhz = ppi[0].MaxMhz;
+}
+
+static int read_times(SPPI *t)
+{
+    ULONG got = 0;
+    if (!C.ntqsi) return 0;
+    NTSTATUS s = C.ntqsi(8 /* SystemProcessorPerformanceInformation */, t, sizeof(SPPI) * C.ncpu, &got);
+    return s == 0 && got >= sizeof(SPPI) * (ULONG)C.ncpu;
+}
+
+/* ------------------------------------------------------------------- MSR */
+
+static void msr_setup(void)
+{
+    C.msr = msr_open();
+    if (C.msr != MSR_OK) return;
+    ULONG64 v;
+    if (msr_read(0, MSR_TEMPERATURE_TARGET, &v)) C.tjmax = (double)((v >> 16) & 0xFF);
+    if (C.tjmax < 50 || C.tjmax > 130) C.tjmax = 100;
+    if (msr_read(0, MSR_RAPL_POWER_UNIT, &v)) C.energyUnit = 1.0 / (double)(1ULL << ((v >> 8) & 0x1F));
+    if (msr_read(0, MSR_PLATFORM_INFO, &v)) C.msrBaseMhz = (double)((v >> 8) & 0xFF) * 100.0;
+    C.prevPkgOk = msr_read(0, MSR_PKG_ENERGY_STATUS, &C.prevPkgE);
+    C.prevPp0Ok = msr_read(0, MSR_PP0_ENERGY_STATUS, &C.prevPp0E);
+    for (int k = 0; k < C.ncore; k++) {
+        int c = C.coreCpu[k];
+        C.prevApOk[k] = msr_read(c, MSR_APERF, &C.prevAperf[k]) && msr_read(c, MSR_MPERF, &C.prevMperf[k]);
+    }
+}
+
+/* Δ de um contador RAPL de 32 bits (dá a volta) */
+static double rapl_delta(ULONG64 now, ULONG64 prev)
+{
+    ULONG32 a = (ULONG32)now, b = (ULONG32)prev;
+    return (double)(ULONG32)(a - b);
+}
+
+/* Devolve 1 se conseguiu medir a frequência por APERF/MPERF. */
+static int msr_sample(double dt)
+{
+    ULONG64 v = 0;
+    if (C.msr != MSR_OK) return 0;
+
+    int ok = msr_read(0, MSR_PACKAGE_THERM_STATUS, &v) && (v & (1ULL << 31));
+    field_set(&C.pkgTemp, ok, C.tjmax - (double)((v >> 16) & 0x7F));
+
+    double fsum = 0; int fn = 0;
+    for (int k = 0; k < C.ncore; k++) {
+        int c = C.coreCpu[k];
+        v = 0;
+        ok = msr_read(c, MSR_THERM_STATUS, &v) && (v & (1ULL << 31));
+        field_set(&C.coreTemp[k], ok, C.tjmax - (double)((v >> 16) & 0x7F));
+
+        ULONG64 ap = 0, mp = 0;
+        ok = msr_read(c, MSR_APERF, &ap) && msr_read(c, MSR_MPERF, &mp);
+        if (ok && C.prevApOk[k] && mp > C.prevMperf[k] && C.msrBaseMhz > 0) {
+            double f = C.msrBaseMhz * (double)(ap - C.prevAperf[k]) / (double)(mp - C.prevMperf[k]);
+            field_set(&C.coreFreq[k], 1, f);
+            fsum += f; fn++;
+        } else {
+            field_set(&C.coreFreq[k], 0, 0);
+        }
+        C.prevAperf[k] = ap; C.prevMperf[k] = mp; C.prevApOk[k] = ok;
+    }
+    if (fn) field_set(&C.freq, 1, fsum / fn);
+
+    v = 0;
+    ok = msr_read(0, MSR_PKG_ENERGY_STATUS, &v);
+    field_set(&C.pkgW, ok && C.prevPkgOk && C.energyUnit > 0, rapl_delta(v, C.prevPkgE) * C.energyUnit / dt);
+    C.prevPkgE = v; C.prevPkgOk = ok;
+    v = 0;
+    ok = msr_read(0, MSR_PP0_ENERGY_STATUS, &v);
+    field_set(&C.pp0W, ok && C.prevPp0Ok && C.energyUnit > 0, rapl_delta(v, C.prevPp0E) * C.energyUnit / dt);
+    C.prevPp0E = v; C.prevPp0Ok = ok;
+
+    /* VID (Sandy/Ivy Bridge): bits 47:32, em 1/8192 V */
+    v = 0;
+    ok = msr_read(0, MSR_PERF_STATUS, &v) && ((v >> 32) & 0xFFFF);
+    field_set(&C.vid, ok, (double)((v >> 32) & 0xFFFF) / 8192.0);
+    return fn > 0;
+}
+
+/* --------------------------------------------------------- ciclo de vida */
+
+static void cpu_shutdown(void)
+{
+    if (C.q) PdhCloseQuery(C.q);
+    C.q = NULL;
+    msr_close();
+}
+
+static int cpu_init(void)
+{
+    cpu_shutdown();
+    memset(&C, 0, sizeof C);
+    C.ntqsi = (NtQSI_t)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
+    read_name();
+    read_topology();
+    C.prevOk = read_times(C.prev);
+    if (PdhOpenQueryW(NULL, 0, &C.q) == ERROR_SUCCESS) {
+        if (PdhAddEnglishCounterW(C.q, L"\\Processor Information(_Total)\\% Processor Performance", 0, &C.cPerf))
+            C.cPerf = NULL;
+        if (PdhAddEnglishCounterW(C.q, L"\\Processor Information(_Total)\\% Processor Utility", 0, &C.cUtil))
+            C.cUtil = NULL;
+        PdhCollectQueryData(C.q);
+    } else {
+        C.q = NULL;
+    }
+    msr_setup();
+    return C.prevOk;
+}
+
+static int pdh_value(PDH_HCOUNTER c, double *v)
+{
+    PDH_FMT_COUNTERVALUE fv;
+    if (!c || PdhGetFormattedCounterValue(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, NULL, &fv) != ERROR_SUCCESS)
+        return 0;
+    if (fv.CStatus != PDH_CSTATUS_VALID_DATA && fv.CStatus != PDH_CSTATUS_NEW_DATA) return 0;
+    *v = fv.doubleValue;
+    return 1;
+}
+
+static void cpu_sample(double dt, MonState *st)
+{
+    /* --- uso (tempos do kernel) --- */
+    SPPI now[MAXCPU];
+    int ok = read_times(now);
+    if (ok && C.prevOk) {
+        double busyAll = 0, totAll = 0;
+        for (int i = 0; i < C.ncpu; i++) {
+            double idle = (double)(now[i].IdleTime.QuadPart - C.prev[i].IdleTime.QuadPart);
+            double tot  = (double)(now[i].KernelTime.QuadPart - C.prev[i].KernelTime.QuadPart) +
+                          (double)(now[i].UserTime.QuadPart - C.prev[i].UserTime.QuadPart);
+            double u = tot > 0 ? (1.0 - idle / tot) * 100.0 : 0;
+            if (u < 0) u = 0;
+            if (u > 100) u = 100;
+            field_set(&C.cpu[i], tot > 0, u);
+            busyAll += tot - idle; totAll += tot;
+        }
+        double u = totAll > 0 ? busyAll / totAll * 100.0 : 0;
+        field_set(&C.usage, totAll > 0, u < 0 ? 0 : (u > 100 ? 100 : u));
+    } else {
+        field_set(&C.usage, 0, 0);
+        for (int i = 0; i < C.ncpu; i++) field_set(&C.cpu[i], 0, 0);
+    }
+    if (ok) memcpy(C.prev, now, sizeof(SPPI) * C.ncpu);
+    C.prevOk = ok;
+
+    /* --- PDH: desempenho e utilidade (o número do Gerenciador de Tarefas) --- */
+    /* leitura antes do field_set: a ordem de avaliação dos argumentos não é definida */
+    double perf = 0, util = 0;
+    int okPerf = 0, okUtil = 0;
+    if (C.q && PdhCollectQueryData(C.q) == ERROR_SUCCESS) {
+        okPerf = pdh_value(C.cPerf, &perf);
+        okUtil = pdh_value(C.cUtil, &util);
+    }
+    field_set(&C.perf, okPerf, perf);
+    field_set(&C.util, okUtil, util > 100 ? 100 : util);
+
+    /* --- MSRs --- */
+    /* Se o APERF/MPERF não der leitura (sem PawnIO, ou MSR recusado), a
+     * frequência cai para o contador do Windows em vez de ficar sem valor. */
+    if (!msr_sample(dt))
+        field_set(&C.freq, okPerf && C.baseMhz > 0, perf * C.baseMhz / 100.0);
+
+    /* --- texto --- */
+    wchar_t s1[64], s2[64], s3[256];
+    wchar_t *L = st->lines;
+    const size_t K = _countof(st->lines);
+    st->usage = field_ok(&C.usage) ? C.usage.v : -1;
+    _snwprintf_s(st->title, 128, _TRUNCATE, L"%s  (%d núcleos / %d threads)", C.name, C.ncore, C.ncpu);
+
+    fmt_field(s1, 64, &C.usage, L"%.0f%%");
+    appendf(L, K, L"Uso CPU\t%s\n", s1);
+    fmt_field(s1, 64, &C.util, L"%.0f%%");
+    appendf(L, K, L"Utilidade\t%s  (Gerenciador de Tarefas)\n", s1);
+
+    fmt_field(s1, 64, &C.freq, L"%.0f MHz");
+    appendf(L, K, L"Frequência\t%s  (base %.0f MHz)\n", s1, C.msrBaseMhz > 0 ? C.msrBaseMhz : C.baseMhz);
+    if (C.msr == MSR_OK) {
+        s3[0] = 0;
+        for (int k = 0; k < C.ncore; k++) {
+            fmt_field(s1, 64, &C.coreFreq[k], L"%.0f");
+            appendf(s3, 256, L"%s%s", k ? L" " : L"", s1);
+        }
+        appendf(L, K, L"  por núcleo\t%s MHz\n", s3);
+
+        fmt_field(s1, 64, &C.pkgTemp, L"%.0f \x00B0" L"C");
+        appendf(L, K, L"Temp\t%s  (Tjmax %.0f \x00B0" L"C)\n", s1, C.tjmax);
+        s3[0] = 0;
+        for (int k = 0; k < C.ncore; k++) {
+            fmt_field(s1, 64, &C.coreTemp[k], L"%.0f");
+            appendf(s3, 256, L"%s%s", k ? L" " : L"", s1);
+        }
+        appendf(L, K, L"  por núcleo\t%s \x00B0" L"C\n", s3);
+
+        fmt_field(s1, 64, &C.pkgW, L"%.1f W");
+        fmt_field(s2, 64, &C.pp0W, L"%.1f W");
+        appendf(L, K, L"Energia\tpacote %s  núcleos %s\n", s1, s2);
+        fmt_field(s1, 64, &C.vid, L"%.3f V");
+        appendf(L, K, L"Tensão (VID)\t%s\n", s1);
+    } else {
+        appendf(L, K, L"Temp\tN/A\n");
+        appendf(L, K, L"Energia\tN/A\n");
+    }
+
+    MEMORYSTATUSEX ms = { sizeof ms };
+    if (GlobalMemoryStatusEx(&ms)) {
+        fmt_bytes(s1, 64, (double)(ms.ullTotalPhys - ms.ullAvailPhys));
+        fmt_bytes(s2, 64, (double)ms.ullTotalPhys);
+        appendf(L, K, L"Memória\t%s / %s (%lu%%)\n", s1, s2, ms.dwMemoryLoad);
+    }
+    PERFORMANCE_INFORMATION pi = { sizeof pi };
+    if (GetPerformanceInfo(&pi, sizeof pi)) {
+        fmt_bytes(s1, 64, (double)pi.CommitTotal * pi.PageSize);
+        fmt_bytes(s2, 64, (double)pi.CommitLimit * pi.PageSize);
+        appendf(L, K, L"Confirmada\t%s / %s\n", s1, s2);
+        appendf(L, K, L"Processos\t%lu  threads %lu  handles %lu\n",
+                pi.ProcessCount, pi.ThreadCount, pi.HandleCount);
+    }
+    ULONGLONG up = GetTickCount64() / 1000;
+    appendf(L, K, L"Ativo há\t%llud %02llu:%02llu:%02llu\n",
+            up / 86400, (up / 3600) % 24, (up / 60) % 60, up % 60);
+    appendf(L, K, L"Sensores\t%s", msr_status_text(C.msr));
+
+    st->nbars = C.ncpu;
+    for (int i = 0; i < C.ncpu; i++) st->bars[i] = field_ok(&C.cpu[i]) ? C.cpu[i].v : 0;
+    wcscpy_s(st->barsLabel, 32, L"Uso por processador lógico (%)");
+
+    fmt_field(s1, 64, &C.usage, L"%.0f%%");
+    fmt_field(s2, 64, &C.freq, L"%.0f MHz");
+    fmt_field(s3, 256, &C.pkgTemp, L"%.0f \x00B0" L"C");
+    wchar_t r1[32] = L"\x2014", r2[32] = L"";
+    if (GlobalMemoryStatusEx(&ms)) {
+        fmt_bytes(r1, 32, (double)(ms.ullTotalPhys - ms.ullAvailPhys));
+        fmt_bytes(r2, 32, (double)ms.ullTotalPhys);
+    }
+    _snwprintf_s(st->tip, 128, _TRUNCATE, L"CPU  %s  %s\nTemp  %s\nRAM  %s / %s",
+                 s1, s2, C.msr == MSR_OK ? s3 : L"N/A", r1, r2);
+}
+
+static void cpu_dump(void (*out)(const wchar_t *))
+{
+    wchar_t b[256];
+    _snwprintf_s(b, 256, _TRUNCATE, L"%d lógicos, %d núcleos, base %.0f MHz, MSR: %s\n",
+                 C.ncpu, C.ncore, C.baseMhz, msr_status_text(C.msr));
+    out(b);
+    for (int k = 0; k < C.ncore; k++) {
+        _snwprintf_s(b, 256, _TRUNCATE, L"núcleo %d -> lógico %d\n", k, C.coreCpu[k]);
+        out(b);
+    }
+    if (C.msr == MSR_OK) {
+        static const DWORD regs[] = { MSR_PLATFORM_INFO, MSR_TEMPERATURE_TARGET, MSR_THERM_STATUS,
+                                      MSR_PACKAGE_THERM_STATUS, MSR_RAPL_POWER_UNIT,
+                                      MSR_PKG_ENERGY_STATUS, MSR_PP0_ENERGY_STATUS, MSR_PERF_STATUS };
+        for (int i = 0; i < (int)_countof(regs); i++) {
+            ULONG64 v = 0;
+            int ok = msr_read(0, regs[i], &v);
+            _snwprintf_s(b, 256, _TRUNCATE, L"MSR 0x%03lX: %s 0x%016llX\n", regs[i], ok ? L"ok" : L"falhou", v);
+            out(b);
+        }
+    }
+}
+
+static const MonDesc DESC = {
+    L"cpu-monitor", L"CPU", RGB(0, 120, 215),
+    L"CPU: falha ao ler os tempos do kernel \x2014 nova tentativa em 10 s",
+    cpu_init, cpu_sample, cpu_shutdown, cpu_dump,
+};
+
+static int is_elevated(void)
+{
+    HANDLE t;
+    TOKEN_ELEVATION e = { 0 };
+    DWORD n;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return 0;
+    GetTokenInformation(t, TokenElevation, &e, sizeof e, &n);
+    CloseHandle(t);
+    return e.TokenIsElevated != 0;
+}
+
+int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, LPWSTR cmd, int show)
+{
+    (void)prev; (void)show;
+    /* Os MSRs exigem administrador. Se o PawnIO está instalado e não estamos
+     * elevados, reabre elevado; se o usuário recusar, segue sem os MSRs. */
+    if (!wcsstr(cmd, L"--no-elevate") && !wcsstr(cmd, L"--dump") && !is_elevated() &&
+        msr_open() == MSR_NO_ADMIN) {
+        wchar_t exe[MAX_PATH];
+        GetModuleFileNameW(NULL, exe, MAX_PATH);
+        if ((INT_PTR)ShellExecuteW(NULL, L"runas", exe, L"--no-elevate", NULL, SW_HIDE) > 32) return 0;
+    }
+    msr_close();
+    return mon_run(&DESC, hi, cmd);
+}

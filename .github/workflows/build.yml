@@ -1,0 +1,51 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar e montar o pacote
+        shell: cmd
+        run: build.bat
+
+      - name: Conferir tag com VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -TotalCount 1).Trim()
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "A tag $env:GITHUB_REF_NAME não bate com o VERSION ($v)" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacote
+          path: dist/*.zip
+
+      - name: Publicar versão
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Get-Content VERSION -TotalCount 1).Trim()
+          # Texto da versão: a seção "## [X.Y.Z]" do CHANGELOG.md
+          $notes = @(); $inside = $false
+          foreach ($l in Get-Content CHANGELOG.md -Encoding utf8) {
+              if ($l.StartsWith("## [$v]")) { $inside = $true; continue }
+              if ($inside -and ($l.StartsWith('## [') -or $l -match '^\[.+\]: ')) { break }
+              if ($inside) { $notes += $l }
+          }
+          if (-not $inside) { throw "CHANGELOG.md não tem a seção ## [$v]" }
+          $notes = ($notes -join "`n").Trim() + "`n`n**Instalação:** baixe o zip abaixo, extraia e dê dois cliques em ``Instalar.cmd``. Detalhes no [README](https://github.com/${{ github.repository }}#instalação)."
+          Set-Content notes.md $notes -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME "dist/Monitores-$v.zip" --title "Monitores de CPU e GPU $v" --notes-file notes.md

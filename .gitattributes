@@ -1,0 +1,5 @@
+# Scripts do Windows precisam de CRLF (cmd.exe com LF quebra goto/call em r?tulos).
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+*.bin  binary
