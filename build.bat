@@ -23,7 +23,7 @@ if not exist build mkdir build
 set CFLAGS=/nologo /O2 /W4 /std:c17 /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /MT /Fobuild\
 set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib pdh.lib dwmapi.lib
 
-cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\common\mon.c /Fe:build\gpu-monitor.exe ^
+cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\gpu-monitor\nv.c src\common\mon.c /Fe:build\gpu-monitor.exe ^
    /link /SUBSYSTEM:WINDOWS %LIBS% dxgi.lib dxguid.lib || exit /b 1
 
 cl %CFLAGS% src\cpu-monitor\cpu.c src\cpu-monitor\msr.c src\common\mon.c /Fe:build\cpu-monitor.exe ^

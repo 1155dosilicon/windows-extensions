@@ -1,11 +1,15 @@
-/* GPU Monitor (AMD) para a bandeja do Windows 11.
+/* GPU Monitor (AMD e NVIDIA) para a bandeja do Windows 11.
  *
  * Uso da GPU: o kernel gráfico do Windows (dxgkrnl) mantém, para cada motor
  * (node) da placa, o tempo acumulado em que ele executou trabalho, em unidades
  * de 100 ns (D3DKMTQueryStatistics, QUERYSTATISTICS_NODE -> RunningTime).
  * A cada intervalo, Δrunning / Δt (relógio monotônico) dá a fração exata do
  * intervalo em que o motor trabalhou. É o mesmo princípio do drm-engine-* do
- * fdinfo no Linux, só que já somado para todos os processos. Sem média móvel. */
+ * fdinfo no Linux, só que já somado para todos os processos. Sem média móvel.
+ *
+ * Uso, VRAM e detecção (DXGI, D3DKMT, PDH) servem para qualquer marca. Os
+ * sensores (temperatura, clocks, ventoinha...) vêm do backend do fabricante da
+ * placa: adl.c (AMD) ou nv.c (NVIDIA), pela interface de sensors.h. */
 #define COBJMACROS
 #include "../common/mon.h"
 #include <winternl.h>
@@ -16,12 +20,16 @@
 #include <stdio.h>
 #include <wchar.h>
 #include "adl.h"
+#include "nv.h"
 
 #define MAX_NODES 64
 
+/* Fabricantes suportados. A placa usada é a primeira do DXGI que tenha backend. */
+static const GpuSensors *const BACKENDS[] = { &adl_sensors, &nv_sensors };
+
 static struct {
-    LUID     luid;
-    UINT     device;
+    GpuId    id;
+    const GpuSensors *sens;     /* backend do fabricante da placa */
     wchar_t  name[128];
     double   vramTotal, sharedTotal;
     D3DKMT_HANDLE hAdapter;
@@ -32,10 +40,10 @@ static struct {
     int      prevOk[MAX_NODES];
     PDH_HQUERY   q;
     PDH_HCOUNTER cDed, cShared;
-    int      adl;
+    int      sensOk;            /* o backend achou a placa na biblioteca do fabricante */
     int      failStreak;        /* amostras seguidas em que nenhum motor respondeu */
 
-    Field usage, ded, shared, temp, core, mem, fanRpm, fanPct, power, act, lanes, maxLanes;
+    Field usage, ded, shared, temp, core, mem, fanRpm, fanPct, power, act, lanes, maxLanes, pstate;
     Field node[MAX_NODES];
 } G;
 
@@ -49,14 +57,20 @@ static int find_adapter(void)
     IDXGIAdapter1 *a;
     for (UINT i = 0; !found && IDXGIFactory1_EnumAdapters1(f, i, &a) != DXGI_ERROR_NOT_FOUND; i++) {
         DXGI_ADAPTER_DESC1 d;
-        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(a, &d)) && d.VendorId == 0x1002 &&
-            !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
-            G.luid = d.AdapterLuid;
-            G.device = d.DeviceId;
-            G.vramTotal = (double)d.DedicatedVideoMemory;
-            G.sharedTotal = (double)d.SharedSystemMemory;
-            wcsncpy_s(G.name, 128, d.Description, _TRUNCATE);
-            found = 1;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(a, &d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            for (size_t b = 0; b < _countof(BACKENDS) && !found; b++) {
+                if (d.VendorId != BACKENDS[b]->vendorId) continue;
+                G.sens = BACKENDS[b];
+                G.id.luid = d.AdapterLuid;
+                G.id.vendor = d.VendorId;
+                G.id.device = d.DeviceId;
+                G.id.subsys = d.SubSysId;
+                G.id.revision = d.Revision;
+                G.vramTotal = (double)d.DedicatedVideoMemory;
+                G.sharedTotal = (double)d.SharedSystemMemory;
+                wcsncpy_s(G.name, 128, d.Description, _TRUNCATE);
+                found = 1;
+            }
         }
         IDXGIAdapter1_Release(a);
     }
@@ -67,14 +81,14 @@ static int find_adapter(void)
 static int query_nodes(void)
 {
     D3DKMT_OPENADAPTERFROMLUID oa = { 0 };
-    oa.AdapterLuid = G.luid;
+    oa.AdapterLuid = G.id.luid;
     if (D3DKMTOpenAdapterFromLuid(&oa) != 0) return 0;
     G.hAdapter = oa.hAdapter;
 
     D3DKMT_QUERYSTATISTICS q;
     memset(&q, 0, sizeof q);
     q.Type = D3DKMT_QUERYSTATISTICS_ADAPTER;
-    q.AdapterLuid = G.luid;
+    q.AdapterLuid = G.id.luid;
     if (D3DKMTQueryStatistics(&q) != 0) return 0;
     G.nodes = q.QueryResult.AdapterInformation.NodeCount;
     if (G.nodes > MAX_NODES) G.nodes = MAX_NODES;
@@ -110,7 +124,7 @@ static int read_node(UINT n, LONGLONG *run)
     D3DKMT_QUERYSTATISTICS q;
     memset(&q, 0, sizeof q);
     q.Type = D3DKMT_QUERYSTATISTICS_NODE;
-    q.AdapterLuid = G.luid;
+    q.AdapterLuid = G.id.luid;
     q.QueryNode.NodeId = n;
     if (D3DKMTQueryStatistics(&q) != 0) return 0;
     *run = q.QueryResult.NodeInformation.GlobalInformation.RunningTime.QuadPart;
@@ -123,7 +137,7 @@ static void pdh_open(void)
     wchar_t inst[64], path[160];
     /* o PDH identifica a placa pelo LUID: luid_0x<High>_0x<Low>_phys_0 */
     _snwprintf_s(inst, 64, _TRUNCATE, L"luid_0x%08X_0x%08X_phys_0",
-                 (unsigned)G.luid.HighPart, (unsigned)G.luid.LowPart);
+                 (unsigned)G.id.luid.HighPart, (unsigned)G.id.luid.LowPart);
     _snwprintf_s(path, 160, _TRUNCATE, L"\\GPU Adapter Memory(%s)\\Dedicated Usage", inst);
     if (PdhAddEnglishCounterW(G.q, path, 0, &G.cDed) != ERROR_SUCCESS) G.cDed = NULL;
     _snwprintf_s(path, 160, _TRUNCATE, L"\\GPU Adapter Memory(%s)\\Shared Usage", inst);
@@ -151,7 +165,7 @@ static void gpu_shutdown(void)
         D3DKMT_CLOSEADAPTER ca = { G.hAdapter };
         D3DKMTCloseAdapter(&ca);
     }
-    adl_shutdown();
+    if (G.sens) G.sens->shutdown();
     memset(&G, 0, sizeof G);
 }
 
@@ -162,7 +176,7 @@ static int gpu_init(void)
     for (UINT n = 0; n < G.nodes; n++) G.prevOk[n] = read_node(n, &G.prevRun[n]);
     pdh_open();
     if (G.q) PdhCollectQueryData(G.q);
-    G.adl = adl_init(G.device);
+    G.sensOk = G.sens->init(&G.id);
     return 1;
 }
 
@@ -220,31 +234,38 @@ static void gpu_sample(double dt, MonState *st)
     field_set(&G.ded, ok1, v);
     field_set(&G.shared, ok2, w);
 
-    /* --- sensores (ADL) --- */
+    /* --- sensores (backend do fabricante) --- */
+    /* Sem backend pronto (biblioteca ausente ou placa não achada), todo ok = 0 e
+     * os campos ficam N/A; a cada amostra tenta iniciar de novo. */
+    const GpuSensors *S = G.sens;
+    if (S && !G.sensOk) G.sensOk = S->init(&G.id);
+    if (!G.sensOk) S = NULL;
     double a = 0, b = 0;
     int ok;
-    if (!G.adl) G.adl = adl_init(G.device);
-    ok = adl_temp(&a);
+    ok = S && S->temp(&a);
     field_set(&G.temp, ok, a);
-    ok = adl_clocks(&a, &b);
-    field_set(&G.core, ok, a);
-    field_set(&G.mem, ok, b);
-    ok = adl_fan(&a, &b);
+    ok = S && S->clocks(&a, &b);
+    field_set(&G.core, ok && a > 0, a);
+    field_set(&G.mem, ok && b > 0, b);
+    ok = S && S->fan(&a, &b);
     field_set(&G.fanRpm, ok && a >= 0, a);
     field_set(&G.fanPct, ok && b >= 0, b);
-    ok = adl_power(&a);
+    ok = S && S->power(&a);
     field_set(&G.power, ok, a);
-    ok = adl_activity(&a);
+    ok = S && S->activity(&a);
     field_set(&G.act, ok, a);
     int gen = 0, ln = 0, mx = 0;
-    int okp = adl_pcie(&gen, &ln, &mx);
+    int okp = S && S->pcie(&gen, &ln, &mx);
     field_set(&G.lanes, okp, ln);
-    field_set(&G.maxLanes, okp, mx);
+    field_set(&G.maxLanes, okp && mx > 0, mx);
+    int ps = 0;
+    ok = S && S->pstate && S->pstate(&ps);
+    field_set(&G.pstate, ok, ps);
 
     /* --- texto --- */
     wchar_t s1[64], s2[64], s3[64], s4[64];
     st->usage = field_ok(&G.usage) ? G.usage.v : -1;
-    wcsncpy_s(st->title, 128, G.name[0] ? G.name : L"GPU AMD (procurando a placa\x2026)", _TRUNCATE);
+    wcsncpy_s(st->title, 128, G.name[0] ? G.name : L"GPU (procurando a placa\x2026)", _TRUNCATE);
 
     wchar_t *L = st->lines;
     const size_t C = _countof(st->lines);
@@ -293,6 +314,10 @@ static void gpu_sample(double dt, MonState *st)
     fmt_field(s1, 64, &G.core, L"%.0f MHz");
     fmt_field(s2, 64, &G.mem, L"%.0f MHz");
     appendf(L, C, L"Clocks\tnúcleo %s  memória %s\n", s1, s2);
+    if (G.sens && G.sens->pstate) {
+        fmt_field(s1, 64, &G.pstate, L"P%.0f");
+        appendf(L, C, L"Estado de desempenho\t%s\n", s1);
+    }
     fmt_field(s1, 64, &G.fanRpm, L"%.0f RPM");
     fmt_field(s3, 64, &G.fanPct, L"%.0f%%");
     if (field_ok(&G.fanRpm) || !field_ok(&G.fanPct)) appendf(L, C, L"Ventoinha\t%s  (%s)\n", s1, s3);
@@ -301,7 +326,8 @@ static void gpu_sample(double dt, MonState *st)
     appendf(L, C, L"Energia\t%s\n", s1);
     fmt_field(s1, 64, &G.lanes, L"x%.0f");
     fmt_field(s4, 64, &G.maxLanes, L"x%.0f");
-    appendf(L, C, L"PCIe\t%s  (máx %s)\n", s1, s4);
+    if (G.maxLanes.seen_ok || !G.lanes.seen_ok) appendf(L, C, L"PCIe\t%s  (máx %s)\n", s1, s4);
+    else                                        appendf(L, C, L"PCIe\t%s\n", s1);   /* NVAPI: só a atual */
     fmt_field(s1, 64, &G.act, L"%.0f%%");
     appendf(L, C, L"Atividade (driver)\t%s", s1);
 
@@ -316,21 +342,25 @@ static void gpu_sample(double dt, MonState *st)
 static void gpu_dump(void (*out)(const wchar_t *))
 {
     wchar_t b[256];
-    _snwprintf_s(b, 256, _TRUNCATE, L"DXGI: \"%s\" dev=%04X LUID=%08X:%08X VRAM=%.0f Shared=%.0f\n",
-                 G.name, G.device, (unsigned)G.luid.HighPart, (unsigned)G.luid.LowPart,
-                 G.vramTotal, G.sharedTotal);
+    _snwprintf_s(b, 256, _TRUNCATE,
+                 L"DXGI: \"%s\" ven=%04X dev=%04X sub=%08X rev=%02X LUID=%08X:%08X VRAM=%.0f Shared=%.0f\n",
+                 G.name, G.id.vendor, G.id.device, G.id.subsys, G.id.revision,
+                 (unsigned)G.id.luid.HighPart, (unsigned)G.id.luid.LowPart, G.vramTotal, G.sharedTotal);
+    out(b);
+    _snwprintf_s(b, 256, _TRUNCATE, L"Sensores: backend %s, %s\n",
+                 G.sens ? G.sens->vendorName : L"nenhum", G.sensOk ? L"pronto" : L"não iniciado");
     out(b);
     for (UINT n = 0; n < G.nodes; n++) {
         _snwprintf_s(b, 256, _TRUNCATE, L"nó %2u tipo %d \"%s\" run=%lld\n",
                      n, G.engType[n], G.engName[n], G.prevRun[n]);
         out(b);
     }
-    adl_dump(out);
+    if (G.sens) G.sens->dump(out);
 }
 
 static const MonDesc DESC = {
     L"gpu-monitor", L"GPU", RGB(237, 28, 36),
-    L"GPU AMD não encontrada \x2014 nova tentativa em 10 s",
+    L"Nenhuma GPU AMD ou NVIDIA encontrada \x2014 nova tentativa em 10 s",
     gpu_init, gpu_sample, gpu_shutdown, gpu_dump,
 };
 

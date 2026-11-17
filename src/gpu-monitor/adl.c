@@ -95,7 +95,7 @@ static void *__stdcall adl_malloc(int n) { return malloc((size_t)n); }
 
 #define LOAD(var, type, name) var = (type)GetProcAddress(g_dll, name)
 
-int adl_init(UINT pciDeviceId)
+static int adl_init(UINT pciDeviceId)
 {
     if (g_idx >= 0) return 1;
     if (!g_dll) g_dll = LoadLibraryExW(L"atiadlxx.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -154,16 +154,15 @@ int adl_init(UINT pciDeviceId)
     return g_idx >= 0;
 }
 
-void adl_shutdown(void)
+static void adl_shutdown(void)
 {
     if (g_ctx && pDestroy) pDestroy(g_ctx);
     g_ctx = NULL;
     g_idx = -1;
 }
 
-int adl_od_version(void) { return g_odv; }
 
-int adl_temp(double *c)
+static int adl_temp(double *c)
 {
     if (g_idx < 0) return 0;
     int t = 0;
@@ -181,7 +180,7 @@ int adl_temp(double *c)
 }
 
 /* clocks do ADL vêm em unidades de 10 kHz */
-int adl_clocks(double *core, double *mem)
+static int adl_clocks(double *core, double *mem)
 {
     if (g_idx < 0) return 0;
     ODNPerf p; memset(&p, 0, sizeof p);
@@ -199,7 +198,7 @@ int adl_clocks(double *core, double *mem)
     return 0;
 }
 
-int adl_activity(double *pct)
+static int adl_activity(double *pct)
 {
     if (g_idx < 0) return 0;
     ODNPerf p; memset(&p, 0, sizeof p);
@@ -209,7 +208,7 @@ int adl_activity(double *pct)
     return 0;
 }
 
-int adl_pcie(int *gen, int *lanes, int *maxLanes)
+static int adl_pcie(int *gen, int *lanes, int *maxLanes)
 {
     if (g_idx < 0) return 0;
     ODNPerf p; memset(&p, 0, sizeof p);
@@ -226,7 +225,7 @@ int adl_pcie(int *gen, int *lanes, int *maxLanes)
 }
 
 /* rpm/pct < 0 = não informado */
-int adl_fan(double *rpm, double *pct)
+static int adl_fan(double *rpm, double *pct)
 {
     if (g_idx < 0) return 0;
     *rpm = -1; *pct = -1;
@@ -245,7 +244,7 @@ int adl_fan(double *rpm, double *pct)
 }
 
 /* OD6 CurrentPower: tipo 0 = total, ponto fixo 8.8 em watts */
-int adl_power(double *w)
+static int adl_power(double *w)
 {
     if (g_idx < 0 || !pOd6Power) return 0;
     int v = 0;
@@ -254,7 +253,7 @@ int adl_power(double *w)
     return 1;
 }
 
-void adl_dump(void (*out)(const wchar_t *))
+static void adl_dump(void (*out)(const wchar_t *))
 {
     wchar_t b[512];
     if (g_idx < 0) {
@@ -309,3 +308,13 @@ void adl_dump(void (*out)(const wchar_t *))
         }
     }
 }
+
+static int adl_init_id(const GpuId *id) { return adl_init(id->device); }
+
+const GpuSensors adl_sensors = {
+    L"AMD", 0x1002,
+    adl_init_id, adl_shutdown,
+    adl_temp, adl_clocks, adl_fan, adl_power, adl_activity, adl_pcie,
+    NULL,
+    adl_dump,
+};

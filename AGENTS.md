@@ -1,6 +1,6 @@
 # Monitores de CPU e GPU para Windows: guia para agentes
 
-Dois programas de bandeja em **C17 puro + Win32**, compilados com **MSVC**, sem dependências além das DLLs do sistema: `gpu-monitor.exe` (GPUs AMD) e `cpu-monitor.exe`. Cada um desenha um cilindro de uso no ícone da bandeja e mostra um popup com os detalhes. A interface fica em `src/common/mon.c`, e cada monitor só fornece as leituras. Só Windows 10 1703+/11 x64.
+Dois programas de bandeja em **C17 puro + Win32**, compilados com **MSVC**, sem dependências além das DLLs do sistema: `gpu-monitor.exe` (GPUs AMD e NVIDIA) e `cpu-monitor.exe`. Cada um desenha um cilindro de uso no ícone da bandeja e mostra um popup com os detalhes. A interface fica em `src/common/mon.c`, e cada monitor só fornece as leituras. Só Windows 10 1703+/11 x64.
 
 Textos para o usuário, comentários e docs ficam em **pt-BR**. O README é a documentação para o usuário; este arquivo é para quem mexe no código.
 
@@ -35,8 +35,10 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 | `src/common/mon.c` | Ícone (cilindro desenhado em ARGB com supersampling), bandeja, tooltip, popup (layout por DPI, tema claro/escuro), menu, preferências no registro, autostart, `--dump`, laço de mensagens |
 | `src/cpu-monitor/cpu.c` | `MonDesc` da CPU: topologia, uso por processador lógico (`NtQuerySystemInformation`), PDH (`% Processor Performance`/`Utility`), memória, leitura dos MSRs, autoelevação |
 | `src/cpu-monitor/msr.c` | Carrega o `PawnIOLib.dll`, carrega o `IntelMSR.bin` (precisa estar ao lado do `.exe`), `msr_read()` fixando a afinidade no processador lógico |
-| `src/gpu-monitor/gpu.c` | `MonDesc` da GPU: acha a placa AMD (DXGI), uso por motor (`D3DKMTQueryStatistics`), VRAM (PDH filtrado por LUID), redetecção depois de reinstalar o driver |
-| `src/gpu-monitor/adl.c` | AMD Display Library carregada em tempo de execução (`atiadlxx.dll`), com as estruturas do SDK redeclaradas. Overdrive N com fallback para Overdrive 5. |
+| `src/gpu-monitor/gpu.c` | `MonDesc` da GPU: acha a placa (DXGI, primeira com backend em `BACKENDS[]`), uso por motor (`D3DKMTQueryStatistics`), VRAM (PDH filtrado por LUID), redetecção depois de reinstalar o driver. Os sensores passam pelo `GpuSensors` do fabricante. |
+| `src/gpu-monitor/sensors.h` | `GpuId` (LUID e IDs PCI vindos do DXGI) e `GpuSensors`, a interface que cada backend de fabricante implementa |
+| `src/gpu-monitor/adl.c` | Backend AMD (`adl_sensors`): AMD Display Library carregada em tempo de execução (`atiadlxx.dll`), com as estruturas do SDK redeclaradas. Overdrive N com fallback para Overdrive 5. |
+| `src/gpu-monitor/nv.c` | Backend NVIDIA (`nv_sensors`): NVML (`nvml.dll`, em `System32` ou `NVSMI` nos drivers antigos) com fallback para NVAPI (`nvapi64.dll`, funções por `nvapi_QueryInterface` + IDs do `nvapi_interface.h`). Estruturas redeclaradas dos SDKs públicos. Casa a placa pelo LUID ou pelos IDs PCI (NVAPI) e pelo barramento (NVML). |
 | `installer/` | Vai inteiro para o pacote. `install.ps1` instala de `$PSScriptRoot`; `uninstall.ps1` também é copiado para a pasta instalada. |
 | `build.bat` | Compilação e montagem do pacote. A lista de arquivos do pacote está aqui. |
 | `.github/workflows/build.yml` | CI: compila em `windows-latest`; em tag `v*`, publica a versão |
@@ -45,7 +47,7 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 
 `wWinMain` monta um `MonDesc` e chama `mon_run()`. O núcleo faz o seguinte:
 
-1. `init()`: retorna 1 se está pronto. Se retorna 0 (por exemplo, sem placa AMD), o ícone mostra `notFound` e o núcleo tenta de novo a cada 10 s.
+1. `init()`: retorna 1 se está pronto. Se retorna 0 (por exemplo, sem placa AMD nem NVIDIA), o ícone mostra `notFound` e o núcleo tenta de novo a cada 10 s.
 2. A cada `UpdateInterval` segundos, chama `sample(dt, &st)` com o `dt` real medido por `QueryPerformanceCounter`. O monitor preenche `MonState`:
    - `usage` (0..100, ou `< 0` se desconhecido): é o que enche o cilindro;
    - `title`: a primeira linha do popup;
@@ -65,7 +67,7 @@ Não reinvente isso no monitor.
 ## Regras (cada uma protege algo que já funciona)
 
 - **Medição exata, sem filtro.** Valores são Δcontador / Δt do intervalo, com o `dt` recebido em `sample()`. Nada de média móvel, suavização ou `GetTickCount`. Se um contador acumulado der volta (RAPL tem 32 bits), trate a volta como em `rapl_delta()`.
-- **Sem dependências novas.** Os binários usam `/MT` (CRT estática) e só linkam bibliotecas do sistema (veja `LIBS` no `build.bat`). DLLs de fabricante (ADL, PawnIO) são **carregadas em tempo de execução** com `LoadLibrary`/`GetProcAddress` e podem faltar: o monitor tem que funcionar sem elas e mostrar `N/A`.
+- **Sem dependências novas.** Os binários usam `/MT` (CRT estática) e só linkam bibliotecas do sistema (veja `LIBS` no `build.bat`). DLLs de fabricante (ADL, NVML, NVAPI, PawnIO) são **carregadas em tempo de execução** com `LoadLibrary`/`GetProcAddress` e podem faltar: o monitor tem que funcionar sem elas e mostrar `N/A`.
 - **Nomes que não podem mudar**, porque instalações existentes dependem deles:
   - `HKCU\Software\1155dosilicon\<appId>` (preferências);
   - os valores `1155dosilicon.<appId>` em `HKCU\…\CurrentVersion\Run`;
@@ -77,7 +79,8 @@ Não reinvente isso no monitor.
   O Windows também associa a posição do ícone na bandeja (`NotifyIconSettings`) ao caminho do `.exe`. Se algum desses nomes precisar mudar, o `install.ps1` tem que migrar o antigo.
 - **O `cpu-monitor` pode rodar elevado** (quando o PawnIO está instalado, ele se reabre com `runas` e `--no-elevate`). Por isso a janela libera mensagens do Explorer com `ChangeWindowMessageFilterEx`. Toda mensagem nova que venha de um processo não elevado precisa entrar nesse filtro. Os scripts encerram o processo com `taskkill` elevado quando o `Stop-Process` falha: mantenha isso.
 - **MSRs só por leitura**, e só os que o módulo `IntelMSR.bin` permite (é uma lista fixa do PawnIO.Modules 0.2.11). Para ler um MSR novo, confirme que o módulo o aceita (senão `msr_read` falha e o campo fica `N/A`). Nunca escreva em MSR. Toda leitura MSR fica atrás de `msr_ready()`, e o caminho sem PawnIO precisa continuar completo.
-- **GPU = AMD.** A placa é a primeira com `VendorId 0x1002`. Suportar outra marca é um monitor novo ou um backend novo em `gpu.c`, não um `if` espalhado. Os dados genéricos (D3DKMT, PDH, DXGI) já servem para qualquer marca; só os sensores do ADL são da AMD.
+- **GPU = AMD ou NVIDIA, por backend.** A placa é a primeira do DXGI cujo `VendorId` tem um `GpuSensors` em `BACKENDS[]` (`0x1002` → `adl_sensors`, `0x10DE` → `nv_sensors`). Suportar outra marca (Intel, por exemplo) é um backend novo que implementa `sensors.h` e entra nessa lista, não um `if` por fabricante espalhado no `gpu.c`. Os dados genéricos (D3DKMT, PDH, DXGI) já servem para qualquer marca. Num backend, leitura que a placa não tem retorna 0 (vira `N/A`); campo opcional da interface (`pstate`) pode ser `NULL`, e aí a linha nem aparece no popup.
+- **NVIDIA: NVML primeiro, NVAPI de reserva.** As GeForce antigas (testado na GTX 550 Ti, driver 391.35) respondem "Not Supported" no NVML para clocks, uso, energia e PCIe, mas o NVAPI informa. Use só funções do NVAPI público (as do `nvapi_interface.h` do SDK aberto da NVIDIA) e confira a struct e a versão (`MAKE_NVAPI_VERSION`) no `nvapi.h` antes de chamar.
 - **Limites fixos:** 64 processadores lógicos (`MAXCPU`) e 64 motores de GPU (`MAX_NODES`). Não leia além desses limites.
 - **Interface só no núcleo.** Monitores não criam janelas nem ícones: tudo passa por `MonState`. Escalone tamanhos com o DPI (macro `SC()` em `mon.c`) e respeite o tema claro/escuro (`light_theme()`).
 - **Codificação:**
@@ -89,7 +92,7 @@ Não reinvente isso no monitor.
 ### Adicionar um sensor
 
 1. Acrescente um `Field` na struct de estado do monitor (`C` em `cpu.c`, `G` em `gpu.c`).
-2. Leia o sensor em `sample()` e chame `field_set()` em **toda** amostra, com sucesso ou falha.
+2. Leia o sensor em `sample()` e chame `field_set()` em **toda** amostra, com sucesso ou falha. Na GPU, sensor de fabricante entra como função nova em `GpuSensors` (`sensors.h`), implementada em todos os backends: retornar 0 já basta onde não existe. Se for opcional, aceite `NULL` no `gpu.c`, como o `pstate`.
 3. Formate com `fmt_field()` e acrescente com `appendf()` em `st->lines`.
 4. Inclua o valor bruto no `dump()`.
 5. Documente em "Como é medido" no README: de onde vem o valor e a fórmula.

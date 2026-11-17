@@ -3,9 +3,9 @@
 Dois programas pequenos (cerca de 170 KB cada), em C puro (Win32), que colocam na bandeja da barra de tarefas um cilindro vertical que enche conforme o uso. São o equivalente, no Windows, das extensões do GNOME [`cpu-monitor-gnome`](https://github.com/1155dosilicon/cpu-monitor-gnome) e [`gpu-monitor-gnome`](https://github.com/1155dosilicon/gpu-monitor-gnome).
 
 - **`cpu-monitor`** (cilindro azul): uso, frequência, temperatura, energia e tensão da CPU, e memória RAM.
-- **`gpu-monitor`** (cilindro vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD**.
+- **`gpu-monitor`** (cilindro vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD e NVIDIA**.
 
-Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge) e uma **AMD Radeon E9173** (Polaris 12 "Lexa"), mas funcionam com qualquer CPU e qualquer GPU AMD. Veja [Compatibilidade](#compatibilidade).
+Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeon E9173** (Polaris 12 "Lexa") e uma **NVIDIA GeForce GTX 550 Ti** (Fermi), mas funcionam com qualquer CPU e qualquer GPU AMD ou NVIDIA. Veja [Compatibilidade](#compatibilidade).
 
 | Ação | O que acontece |
 |---|---|
@@ -80,7 +80,7 @@ Ficam no menu do clique direito e são salvas em `HKCU\Software\1155dosilicon\<a
 | | Funciona | Observação |
 |---|---|---|
 | Windows | 10 1703+ e 11, x64 | |
-| `gpu-monitor` | GPUs **AMD** com driver Adrenalin ou Pro | Usa a primeira placa AMD que encontrar. Sem placa AMD, fica aguardando e mostra o aviso no ícone. |
+| `gpu-monitor` | GPUs **AMD** com driver Adrenalin ou Pro, e GPUs **NVIDIA** com o driver GeForce/Studio/RTX | Usa a primeira placa AMD ou NVIDIA que o Windows listar (normalmente a do monitor principal). Sem nenhuma das duas, fica aguardando e mostra o aviso no ícone. Em GeForce antigas (Fermi e Kepler), energia e RPM da ventoinha costumam ficar `N/A`, porque o driver não os informa. |
 | `cpu-monitor` | Qualquer CPU x64 | Uso, utilidade, frequência e memória. |
 | `cpu-monitor` + PawnIO | CPUs **Intel** | Temperatura (DTS), energia (RAPL), APERF/MPERF e tensão (VID). Em AMD, esses campos ficam `N/A`. |
 
@@ -92,10 +92,13 @@ Os valores são exatos dentro de cada intervalo, sem média móvel nem outro fil
 
 - **Uso:** o kernel gráfico do Windows (dxgkrnl) guarda, para cada motor da placa (3D, Compute, Copy, Video…), o tempo acumulado de execução em unidades de 100 ns (`D3DKMTQueryStatistics` → `RunningTime`). A cada intervalo, Δrunning / Δt dá a fração exata em que o motor trabalhou. É o mesmo princípio do `drm-engine-*` do fdinfo no Linux, só que já somado para todos os processos. O "Uso GPU" é o motor mais ocupado, de qualquer tipo, o mesmo critério do Gerenciador de Tarefas (na Polaris os motores Compute não são do tipo 3D). Os motores internos do driver (High Priority, Timer, True Audio, Security) só aparecem no popup quando estão trabalhando.
 - **VRAM / compartilhada:** contadores `GPU Adapter Memory` do PDH (Dedicated/Shared Usage), filtrados pelo LUID da placa. Os totais vêm do DXGI.
-- **Temperatura, clocks, ventoinha, energia, PCIe:** AMD Display Library (`atiadlxx.dll`, que vem com o driver). A biblioteca é carregada em tempo de execução, então não precisa do SDK da AMD. A Polaris usa Overdrive N, e cada leitura cai para Overdrive 5 se a N falhar.
-- **"Atividade (driver)"** é o percentual que o próprio driver da AMD informa. Ele fica no popup só para comparação com o valor medido.
+- **Temperatura, clocks, ventoinha, energia, PCIe** vêm da biblioteca do fabricante, que acompanha o driver e é carregada em tempo de execução (não precisa de SDK para compilar):
+  - **AMD:** AMD Display Library (`atiadlxx.dll`). A Polaris usa Overdrive N, e cada leitura cai para Overdrive 5 se a N falhar.
+  - **NVIDIA:** NVML (`nvml.dll`, a biblioteca do `nvidia-smi`, em `System32` ou, nos drivers antigos, em `Program Files\NVIDIA Corporation\NVSMI`), com o NVAPI (`nvapi64.dll`) de reserva. Cada leitura tenta o NVML e, se ele não informar, cai para o NVAPI. Em GeForce antigas, o NVML só dá temperatura, ventoinha em % e estado de desempenho; clocks, PCIe e atividade vêm do NVAPI. A ventoinha mostra o % pedido pelo driver (NVML) e o RPM do tacômetro (NVAPI), quando existem. Energia só vem do NVML, que não a informa em GeForce antigas.
+- **"Estado de desempenho"** (só NVIDIA): o P-state atual, de P0 (máximo) a P12 (repouso).
+- **"Atividade (driver)"** é o percentual que o próprio driver informa (ADL na AMD; NVML ou NVAPI na NVIDIA). Ele fica no popup só para comparação com o valor medido.
 
-A placa é a primeira com `VendorId 0x1002` no DXGI. Se nenhuma for encontrada, o programa tenta de novo a cada 10 s. Se, com o programa rodando, nenhum motor responder por 3 amostras seguidas (driver reinstalado), a detecção é refeita.
+A placa é a primeira do DXGI com `VendorId 0x1002` (AMD) ou `0x10DE` (NVIDIA). Se nenhuma for encontrada, o programa tenta de novo a cada 10 s. Se, com o programa rodando, nenhum motor responder por 3 amostras seguidas (driver reinstalado), a detecção é refeita.
 
 ### CPU (`cpu-monitor.exe`)
 
@@ -146,7 +149,9 @@ O CI do GitHub compila a cada push. Uma tag `vX.Y.Z` publica a versão com o zip
 | `VERSION` | Versão do pacote |
 | `src/common/mon.c` | Ícone de cilindro, bandeja, tooltip, popup, menu, preferências, `--dump` (compartilhado) |
 | `src/gpu-monitor/gpu.c` | Detecção da placa (DXGI), uso por motor (D3DKMT), memória (PDH) |
-| `src/gpu-monitor/adl.c` | Sensores via AMD Display Library |
+| `src/gpu-monitor/sensors.h` | Interface dos backends de sensores (um por fabricante) |
+| `src/gpu-monitor/adl.c` | Sensores AMD via AMD Display Library |
+| `src/gpu-monitor/nv.c` | Sensores NVIDIA via NVML, com NVAPI de reserva |
 | `src/cpu-monitor/cpu.c` | Uso por processador, frequência, memória, sensores MSR |
 | `src/cpu-monitor/msr.c` | Acesso ao PawnIO + módulo IntelMSR |
 | `third_party/IntelMSR/` | `IntelMSR.bin` (PawnIO.Modules 0.2.11, LGPL-2.1) e licença |
