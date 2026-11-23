@@ -20,23 +20,25 @@ exit /b 1
 :have_cl
 
 if not exist build mkdir build
-set CFLAGS=/nologo /O2 /W4 /std:c17 /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /MT /Fobuild\
+rem /GL + /LTCG: otimizacao do programa inteiro (inline entre mon.c e o monitor)
+set CFLAGS=/nologo /O2 /GL /Gw /W4 /std:c17 /utf-8 /DUNICODE /D_UNICODE /DNDEBUG /MT /Fobuild\
+set LFLAGS=/SUBSYSTEM:WINDOWS /LTCG
 set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib pdh.lib dwmapi.lib
 
 cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\gpu-monitor\nv.c src\common\mon.c /Fe:build\gpu-monitor.exe ^
-   /link /SUBSYSTEM:WINDOWS %LIBS% dxgi.lib dxguid.lib || exit /b 1
+   /link %LFLAGS% %LIBS% dxgi.lib dxguid.lib || exit /b 1
 
 cl %CFLAGS% src\cpu-monitor\cpu.c src\cpu-monitor\msr.c src\common\mon.c /Fe:build\cpu-monitor.exe ^
-   /link /SUBSYSTEM:WINDOWS %LIBS% powrprof.lib || exit /b 1
+   /link %LFLAGS% %LIBS% powrprof.lib || exit /b 1
 
 cl %CFLAGS% src\ram-monitor\ram.c src\common\mon.c /Fe:build\ram-monitor.exe ^
-   /link /SUBSYSTEM:WINDOWS %LIBS% || exit /b 1
+   /link %LFLAGS% %LIBS% || exit /b 1
 
 cl %CFLAGS% src\disk-monitor\disk.c src\common\mon.c /Fe:build\disk-monitor.exe ^
-   /link /SUBSYSTEM:WINDOWS %LIBS% || exit /b 1
+   /link %LFLAGS% %LIBS% || exit /b 1
 
 cl %CFLAGS% src\net-monitor\net.c src\common\mon.c /Fe:build\net-monitor.exe ^
-   /link /SUBSYSTEM:WINDOWS %LIBS% iphlpapi.lib || exit /b 1
+   /link %LFLAGS% %LIBS% iphlpapi.lib || exit /b 1
 
 copy /y third_party\IntelMSR\IntelMSR.bin build\ >nul
 del build\*.obj 2>nul
