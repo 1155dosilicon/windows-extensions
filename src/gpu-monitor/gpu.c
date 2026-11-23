@@ -240,6 +240,7 @@ static void gpu_sample(double dt, MonState *st)
     const GpuSensors *S = G.sens;
     if (S && !G.sensOk) G.sensOk = S->init(&G.id);
     if (!G.sensOk) S = NULL;
+    if (S && S->refresh) S->refresh();
     double a = 0, b = 0;
     int ok;
     ok = S && S->temp(&a);

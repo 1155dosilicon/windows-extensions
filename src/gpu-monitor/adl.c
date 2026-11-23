@@ -154,13 +154,34 @@ static int adl_init(UINT pciDeviceId)
     return g_idx >= 0;
 }
 
+/* Desempenho lido uma vez por amostra (adl_refresh): clocks, atividade e PCIe
+ * saem da mesma estrutura, e cada chamada ao ADL custa centenas de µs de CPU
+ * no driver. O OD5 só é lido quando alguma dessas leituras vai precisar dele. */
+static ODNPerf     g_odn;
+static OD5Activity g_od5;
+static int         g_odnOk, g_od5Ok;
+
 static void adl_shutdown(void)
 {
     if (g_ctx && pDestroy) pDestroy(g_ctx);
     g_ctx = NULL;
     g_idx = -1;
+    g_odnOk = g_od5Ok = 0;
 }
 
+static void adl_refresh(void)
+{
+    g_odnOk = g_od5Ok = 0;
+    if (g_idx < 0) return;
+    memset(&g_odn, 0, sizeof g_odn);
+    g_odnOk = pOdnPerf && ADL_OK(pOdnPerf(g_ctx, g_idx, &g_odn));
+    /* cada leitura cai para o OD5 se o ODN falhar ou não informar o valor dela */
+    if (!g_odnOk || !(g_odn.iCoreClock || g_odn.iMemoryClock) || g_odn.iCurrentBusLanes <= 0) {
+        memset(&g_od5, 0, sizeof g_od5);
+        g_od5.iSize = sizeof g_od5;
+        g_od5Ok = pOd5Act && ADL_OK(pOd5Act(g_ctx, g_idx, &g_od5));
+    }
+}
 
 static int adl_temp(double *c)
 {
@@ -183,16 +204,14 @@ static int adl_temp(double *c)
 static int adl_clocks(double *core, double *mem)
 {
     if (g_idx < 0) return 0;
-    ODNPerf p; memset(&p, 0, sizeof p);
-    if (pOdnPerf && ADL_OK(pOdnPerf(g_ctx, g_idx, &p)) && (p.iCoreClock || p.iMemoryClock)) {
-        *core = p.iCoreClock / 100.0;
-        *mem  = p.iMemoryClock / 100.0;
+    if (g_odnOk && (g_odn.iCoreClock || g_odn.iMemoryClock)) {
+        *core = g_odn.iCoreClock / 100.0;
+        *mem  = g_odn.iMemoryClock / 100.0;
         return 1;
     }
-    OD5Activity a = { sizeof a };
-    if (pOd5Act && ADL_OK(pOd5Act(g_ctx, g_idx, &a)) && (a.iEngineClock || a.iMemoryClock)) {
-        *core = a.iEngineClock / 100.0;
-        *mem  = a.iMemoryClock / 100.0;
+    if (g_od5Ok && (g_od5.iEngineClock || g_od5.iMemoryClock)) {
+        *core = g_od5.iEngineClock / 100.0;
+        *mem  = g_od5.iMemoryClock / 100.0;
         return 1;
     }
     return 0;
@@ -201,24 +220,20 @@ static int adl_clocks(double *core, double *mem)
 static int adl_activity(double *pct)
 {
     if (g_idx < 0) return 0;
-    ODNPerf p; memset(&p, 0, sizeof p);
-    if (pOdnPerf && ADL_OK(pOdnPerf(g_ctx, g_idx, &p))) { *pct = p.iGPUActivityPercent; return 1; }
-    OD5Activity a = { sizeof a };
-    if (pOd5Act && ADL_OK(pOd5Act(g_ctx, g_idx, &a))) { *pct = a.iActivityPercent; return 1; }
+    if (g_odnOk) { *pct = g_odn.iGPUActivityPercent; return 1; }
+    if (g_od5Ok) { *pct = g_od5.iActivityPercent; return 1; }
     return 0;
 }
 
 static int adl_pcie(int *gen, int *lanes, int *maxLanes)
 {
     if (g_idx < 0) return 0;
-    ODNPerf p; memset(&p, 0, sizeof p);
-    if (pOdnPerf && ADL_OK(pOdnPerf(g_ctx, g_idx, &p)) && p.iCurrentBusLanes > 0) {
-        *gen = p.iCurrentBusSpeed; *lanes = p.iCurrentBusLanes; *maxLanes = p.iMaximumBusLanes;
+    if (g_odnOk && g_odn.iCurrentBusLanes > 0) {
+        *gen = g_odn.iCurrentBusSpeed; *lanes = g_odn.iCurrentBusLanes; *maxLanes = g_odn.iMaximumBusLanes;
         return 1;
     }
-    OD5Activity a = { sizeof a };
-    if (pOd5Act && ADL_OK(pOd5Act(g_ctx, g_idx, &a)) && a.iCurrentBusLanes > 0) {
-        *gen = a.iCurrentBusSpeed; *lanes = a.iCurrentBusLanes; *maxLanes = a.iMaximumBusLanes;
+    if (g_od5Ok && g_od5.iCurrentBusLanes > 0) {
+        *gen = g_od5.iCurrentBusSpeed; *lanes = g_od5.iCurrentBusLanes; *maxLanes = g_od5.iMaximumBusLanes;
         return 1;
     }
     return 0;
@@ -313,7 +328,7 @@ static int adl_init_id(const GpuId *id) { return adl_init(id->device); }
 
 const GpuSensors adl_sensors = {
     L"AMD", 0x1002,
-    adl_init_id, adl_shutdown,
+    adl_init_id, adl_shutdown, adl_refresh,
     adl_temp, adl_clocks, adl_fan, adl_power, adl_activity, adl_pcie,
     NULL,
     adl_dump,

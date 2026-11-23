@@ -163,10 +163,10 @@ Os discos são abertos e fechados a cada amostra, então discos USB aparecem e s
 
 ### Rede (`net-monitor.exe`)
 
-- **Recebendo / enviando:** Δoctetos / Δt dos contadores de 64 bits de `GetIfTable2`, mostrados em bits/s (como a velocidade do link) e em bytes/s.
+- **Recebendo / enviando:** Δoctetos / Δt dos contadores de 64 bits de cada adaptador (`GetIfEntry2`), mostrados em bits/s (como a velocidade do link) e em bytes/s.
 - **Uso do link:** o maior entre recebendo/link e enviando/link, no adaptador mais ocupado. É o que enche o cilindro. Num link de 1 Gbit/s, navegar normalmente fica perto de 0%: o cilindro só enche de verdade em downloads ou cópias grandes.
 - **Total:** octetos acumulados desde que o adaptador ligou (boot ou reconexão).
-- Só entram interfaces de hardware (`HardwareInterface`), sem as de filtro e a de loopback.
+- Só entram interfaces de hardware (`HardwareInterface`), sem as de filtro e a de loopback. A lista de adaptadores e o IPv4 são relidos quando o Windows avisa que um adaptador ou endereço mudou (`NotifyIpInterfaceChange`, `NotifyUnicastIpAddressChange`).
 
 ## Compilar do código-fonte
 
@@ -213,7 +213,7 @@ O CI do GitHub compila a cada push. Uma tag `vX.Y.Z` publica a versão com o zip
 | `src/cpu-monitor/msr.c` | Acesso ao PawnIO + módulo IntelMSR |
 | `src/ram-monitor/ram.c` | Memória (GlobalMemoryStatusEx, PDH, GetPerformanceInfo) e módulos (SMBIOS) |
 | `src/disk-monitor/disk.c` | Discos físicos (IOCTL_DISK_PERFORMANCE) e unidades |
-| `src/net-monitor/net.c` | Adaptadores de rede (GetIfTable2) |
+| `src/net-monitor/net.c` | Adaptadores de rede (GetIfTable2Ex, GetIfEntry2) |
 | `third_party/IntelMSR/` | `IntelMSR.bin` (PawnIO.Modules 0.2.11, LGPL-2.1) e licença |
 | `installer/` | `Instalar.cmd`, `Desinstalar.cmd`, `install.ps1`, `uninstall.ps1` (vão para o pacote) |
 | `AGENTS.md` | Guia para agentes de IA e contribuidores mexerem no código |

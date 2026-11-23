@@ -1,6 +1,6 @@
 /* Net Monitor para a bandeja do Windows 11.
  *
- * GetIfTable2 dá, para cada interface de rede, os octetos recebidos e enviados
+ * GetIfEntry2 dá, para cada adaptador, os octetos recebidos e enviados
  * (contadores acumulados de 64 bits) e a velocidade do link em bits/s.
  *
  *   recebendo   Δoctetos recebidos / Δt
@@ -9,7 +9,12 @@
  *
  * Só entram adaptadores de hardware (Ethernet, Wi-Fi...). Interfaces de
  * filtro, virtuais (VPN, Hyper-V) e loopback ficam de fora, para o tráfego não
- * ser contado duas vezes. Exato no intervalo, sem filtro. */
+ * ser contado duas vezes. Exato no intervalo, sem filtro.
+ *
+ * A lista de adaptadores (GetIfTable2Ex sem estatísticas) e o IPv4 só são
+ * relidos quando o Windows avisa que algo mudou: a tabela com estatísticas
+ * consultava o driver de dezenas de interfaces (filtros, WAN Miniport...) a
+ * cada amostra para usar só as físicas. */
 #include "../common/mon.h"
 #include <winsock2.h>
 #include <ws2ipdef.h>
@@ -38,6 +43,23 @@ static struct {
     double rxSum, txSum;
 } N;
 
+/* Avisos do Windows (chegam numa thread do sistema; aqui só marcam o que reler). */
+static volatile LONG g_ifDirty = 1, g_ipDirty = 1;   /* lista de adaptadores / IPv4 */
+static HANDLE g_ifNote, g_ipNote;                    /* NULL: sem aviso, relê sempre */
+
+static VOID NETIOAPI_API_ on_if_change(PVOID ctx, PMIB_IPINTERFACE_ROW row, MIB_NOTIFICATION_TYPE type)
+{
+    (void)ctx; (void)row; (void)type;
+    InterlockedExchange(&g_ifDirty, 1);
+    InterlockedExchange(&g_ipDirty, 1);
+}
+
+static VOID NETIOAPI_API_ on_ip_change(PVOID ctx, PMIB_UNICASTIPADDRESS_ROW row, MIB_NOTIFICATION_TYPE type)
+{
+    (void)ctx; (void)row; (void)type;
+    InterlockedExchange(&g_ipDirty, 1);
+}
+
 static Iface *slot(NET_LUID luid)
 {
     Iface *freeSlot = NULL;
@@ -49,15 +71,20 @@ static Iface *slot(NET_LUID luid)
         memset(freeSlot, 0, sizeof *freeSlot);
         freeSlot->used = 1;
         freeSlot->luid = luid;
+        InterlockedExchange(&g_ipDirty, 1);   /* adaptador novo: falta o IPv4 dele */
     }
     return freeSlot;
 }
 
 static void read_ipv4(void)
 {
+    if (g_ipNote && !InterlockedExchange(&g_ipDirty, 0)) return;   /* nada mudou */
     for (int k = 0; k < MAX_IF; k++) N.i[k].ipv4[0] = 0;
     MIB_UNICASTIPADDRESS_TABLE *t = NULL;
-    if (GetUnicastIpAddressTable(AF_INET, &t) != NO_ERROR) return;
+    if (GetUnicastIpAddressTable(AF_INET, &t) != NO_ERROR) {
+        InterlockedExchange(&g_ipDirty, 1);   /* tenta de novo na próxima amostra */
+        return;
+    }
     for (ULONG r = 0; r < t->NumEntries; r++) {
         MIB_UNICASTIPADDRESS_ROW *a = &t->Table[r];
         for (int k = 0; k < MAX_IF; k++) {
@@ -71,13 +98,17 @@ static void read_ipv4(void)
     FreeMibTable(t);
 }
 
-/* dt <= 0: só guarda a referência (init) */
-static int scan(double dt)
+/* Relê a lista de adaptadores físicos. O nível sem estatísticas (Windows 10
+ * 1703+) não consulta o driver de cada interface; os contadores vêm depois,
+ * só dos físicos, pelo GetIfEntry2. */
+static int enumerate(void)
 {
     MIB_IF_TABLE2 *t = NULL;
-    if (GetIfTable2(&t) != NO_ERROR) return 0;
+    if (GetIfTable2Ex(MibIfTableNormalWithoutStatistics, &t) != NO_ERROR) {
+        t = NULL;
+        if (GetIfTable2(&t) != NO_ERROR) return 0;
+    }
     for (int k = 0; k < MAX_IF; k++) N.i[k].seen = 0;
-
     for (ULONG r = 0; r < t->NumEntries; r++) {
         MIB_IF_ROW2 *row = &t->Table[r];
         if (!row->InterfaceAndOperStatusFlags.HardwareInterface ||
@@ -85,15 +116,38 @@ static int scan(double dt)
             row->Type == IF_TYPE_SOFTWARE_LOOPBACK)
             continue;
         Iface *f = slot(row->InterfaceLuid);
-        if (!f) continue;
-        f->seen = 1;
-        f->up = row->OperStatus == IfOperStatusUp;
-        wcsncpy_s(f->alias, 64, row->Alias, _TRUNCATE);
-        wcsncpy_s(f->desc, 128, row->Description, _TRUNCATE);
-        f->rxLink = row->ReceiveLinkSpeed;
-        f->txLink = row->TransmitLinkSpeed;
-        f->inOct = row->InOctets;
-        f->outOct = row->OutOctets;
+        if (f) f->seen = 1;
+    }
+    FreeMibTable(t);
+    for (int k = 0; k < MAX_IF; k++) if (N.i[k].used && !N.i[k].seen) N.i[k].used = 0;   /* removido */
+    return 1;
+}
+
+/* dt <= 0: só guarda a referência (init) */
+static int scan(double dt)
+{
+    if (!g_ifNote || InterlockedExchange(&g_ifDirty, 0)) {
+        if (!enumerate()) { InterlockedExchange(&g_ifDirty, 1); return 0; }
+    }
+    for (int k = 0; k < MAX_IF; k++) {
+        Iface *f = &N.i[k];
+        if (!f->used) continue;
+        MIB_IF_ROW2 row;
+        memset(&row, 0, sizeof row);
+        row.InterfaceLuid = f->luid;
+        if (GetIfEntry2(&row) != NO_ERROR) {
+            /* saiu entre a lista e a leitura: a lista é refeita na próxima amostra */
+            f->used = 0;
+            InterlockedExchange(&g_ifDirty, 1);
+            continue;
+        }
+        f->up = row.OperStatus == IfOperStatusUp;
+        wcsncpy_s(f->alias, 64, row.Alias, _TRUNCATE);
+        wcsncpy_s(f->desc, 128, row.Description, _TRUNCATE);
+        f->rxLink = row.ReceiveLinkSpeed;
+        f->txLink = row.TransmitLinkSpeed;
+        f->inOct = row.InOctets;
+        f->outOct = row.OutOctets;
 
         if (dt > 0) {
             /* contadores de 64 bits: só voltam se o adaptador reiniciar */
@@ -105,8 +159,6 @@ static int scan(double dt)
         f->prevOut = f->outOct;
         f->prevOk = 1;
     }
-    FreeMibTable(t);
-    for (int k = 0; k < MAX_IF; k++) if (N.i[k].used && !N.i[k].seen) N.i[k].used = 0;   /* removido */
 
     if (dt > 0) {
         double best = -1;
@@ -157,14 +209,26 @@ static void fmt_rate(wchar_t *out, size_t cap, const Field *f)
 
 /* --------------------------------------------------------- ciclo de vida */
 
+static void net_shutdown(void)
+{
+    if (g_ifNote) CancelMibChangeNotify2(g_ifNote);
+    if (g_ipNote) CancelMibChangeNotify2(g_ipNote);
+    g_ifNote = g_ipNote = NULL;
+}
+
 static int net_init(void)
 {
     memset(&N, 0, sizeof N);
     N.busiest = -1;
+    InterlockedExchange(&g_ifDirty, 1);
+    InterlockedExchange(&g_ipDirty, 1);
+    /* registrados antes da 1ª leitura, para não perder uma mudança no meio */
+    if (!g_ifNote && NotifyIpInterfaceChange(AF_UNSPEC, on_if_change, NULL, FALSE, &g_ifNote) != NO_ERROR)
+        g_ifNote = NULL;
+    if (!g_ipNote && NotifyUnicastIpAddressChange(AF_INET, on_ip_change, NULL, FALSE, &g_ipNote) != NO_ERROR)
+        g_ipNote = NULL;
     return scan(0);
 }
-
-static void net_shutdown(void) {}
 
 static void net_sample(double dt, MonState *st)
 {

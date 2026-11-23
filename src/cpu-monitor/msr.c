@@ -99,20 +99,32 @@ void msr_close(void)
     g_h = NULL;
 }
 
-int msr_read(int cpu, DWORD msr, ULONG64 *value)
+/* O MSR é do processador que executa a leitura: a thread vai até ele (afinidade)
+ * uma vez, lê todos os pedidos e volta. */
+void msr_read_n(int cpu, const DWORD *msr, int n, ULONG64 *value, int *ok)
 {
-    if (!g_h) return 0;
+    for (int i = 0; i < n; i++) { value[i] = 0; ok[i] = 0; }
+    if (!g_h) return;
     GROUP_AFFINITY ga = { 0 }, old;
     ga.Group = (WORD)(cpu / 64);
     ga.Mask = (KAFFINITY)1 << (cpu % 64);
-    if (!SetThreadGroupAffinity(GetCurrentThread(), &ga, &old)) return 0;
-    ULONG64 in = msr, out = 0;
-    SIZE_T ret = 0;
-    HRESULT hr = p_exec(g_h, "ioctl_read_msr", &in, 1, &out, 1, &ret);
+    if (!SetThreadGroupAffinity(GetCurrentThread(), &ga, &old)) return;
+    for (int i = 0; i < n; i++) {
+        ULONG64 in = msr[i], out = 0;
+        SIZE_T ret = 0;
+        HRESULT hr = p_exec(g_h, "ioctl_read_msr", &in, 1, &out, 1, &ret);
+        if (SUCCEEDED(hr) && ret == 1) { value[i] = out; ok[i] = 1; }
+    }
     SetThreadGroupAffinity(GetCurrentThread(), &old, NULL);
-    if (FAILED(hr) || ret != 1) return 0;
-    *value = out;
-    return 1;
+}
+
+int msr_read(int cpu, DWORD msr, ULONG64 *value)
+{
+    ULONG64 v;
+    int ok;
+    msr_read_n(cpu, &msr, 1, &v, &ok);
+    if (ok) *value = v;
+    return ok;
 }
 
 const wchar_t *msr_status_text(MsrStatus s)

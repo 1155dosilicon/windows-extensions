@@ -6,7 +6,11 @@
  *
  * Toda leitura retorna 1 se deu certo e 0 se falhou ou o sensor não existe.
  * As bibliotecas são carregadas em tempo de execução e podem faltar: nesse caso
- * init() retorna 0 e o gpu.c tenta de novo na próxima amostra. */
+ * init() retorna 0 e o gpu.c tenta de novo na próxima amostra.
+ *
+ * refresh() (opcional) é chamado uma vez por amostra, antes das leituras: o
+ * backend lê ali, de uma vez, o que várias leituras usam (no ADL, a mesma
+ * estrutura dá clocks, atividade e PCIe, e cada chamada custa centenas de µs). */
 #pragma once
 #include <windows.h>
 
@@ -21,6 +25,7 @@ typedef struct {
     UINT           vendorId;            /* VendorId PCI */
     int  (*init)(const GpuId *id);      /* 1 = achou a placa na biblioteca */
     void (*shutdown)(void);
+    void (*refresh)(void);              /* opcional (NULL): 1x por amostra, antes das leituras */
     int  (*temp)(double *c);
     int  (*clocks)(double *coreMhz, double *memMhz);
     int  (*fan)(double *rpm, double *pct);       /* rpm/pct < 0 = não informado */

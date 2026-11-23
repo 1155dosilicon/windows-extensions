@@ -146,48 +146,66 @@ static double rapl_delta(ULONG64 now, ULONG64 prev)
     return (double)(ULONG32)(a - b);
 }
 
+/* MSRs de cada amostra: os 3 primeiros em todo núcleo; os do pacote, no processador 0. */
+enum { R_THERM, R_APERF, R_MPERF, R_PKG_THERM, R_PKG_E, R_PP0_E, R_PERF, R_N };
+static const DWORD SAMPLE_MSRS[R_N] = {
+    MSR_THERM_STATUS, MSR_APERF, MSR_MPERF,
+    MSR_PACKAGE_THERM_STATUS, MSR_PKG_ENERGY_STATUS, MSR_PP0_ENERGY_STATUS, MSR_PERF_STATUS,
+};
+
 /* Devolve 1 se conseguiu medir a frequência por APERF/MPERF. */
 static int msr_sample(double dt)
 {
-    ULONG64 v = 0;
     if (C.msr != MSR_OK) return 0;
 
-    int ok = msr_read(0, MSR_PACKAGE_THERM_STATUS, &v) && (v & (1ULL << 31));
-    field_set(&C.pkgTemp, ok, C.tjmax - (double)((v >> 16) & 0x7F));
-
+    /* Uma ida a cada núcleo, que lê tudo dele de uma vez (no processador 0,
+     * também os registradores do pacote). Trocar a afinidade a cada MSR custava
+     * duas chamadas ao kernel por leitura, e o APERF e o MPERF saem mais juntos. */
+    ULONG64 pkg[R_N] = { 0 };
+    int pkgOk[R_N] = { 0 }, pkgRead = 0;
     double fsum = 0; int fn = 0;
     for (int k = 0; k < C.ncore; k++) {
         int c = C.coreCpu[k];
-        v = 0;
-        ok = msr_read(c, MSR_THERM_STATUS, &v) && (v & (1ULL << 31));
-        field_set(&C.coreTemp[k], ok, C.tjmax - (double)((v >> 16) & 0x7F));
+        ULONG64 v[R_N];
+        int ok[R_N];
+        msr_read_n(c, SAMPLE_MSRS, c == 0 ? R_N : R_PKG_THERM, v, ok);
+        if (c == 0) {
+            memcpy(pkg, v, sizeof pkg);
+            memcpy(pkgOk, ok, sizeof pkgOk);
+            pkgRead = 1;
+        }
 
-        ULONG64 ap = 0, mp = 0;
-        ok = msr_read(c, MSR_APERF, &ap) && msr_read(c, MSR_MPERF, &mp);
-        if (ok && C.prevApOk[k] && mp > C.prevMperf[k] && C.msrBaseMhz > 0) {
+        int t = ok[R_THERM] && (v[R_THERM] & (1ULL << 31));
+        field_set(&C.coreTemp[k], t, C.tjmax - (double)((v[R_THERM] >> 16) & 0x7F));
+
+        ULONG64 ap = v[R_APERF], mp = v[R_MPERF];
+        int okf = ok[R_APERF] && ok[R_MPERF];
+        if (okf && C.prevApOk[k] && mp > C.prevMperf[k] && C.msrBaseMhz > 0) {
             double f = C.msrBaseMhz * (double)(ap - C.prevAperf[k]) / (double)(mp - C.prevMperf[k]);
             field_set(&C.coreFreq[k], 1, f);
             fsum += f; fn++;
         } else {
             field_set(&C.coreFreq[k], 0, 0);
         }
-        C.prevAperf[k] = ap; C.prevMperf[k] = mp; C.prevApOk[k] = ok;
+        C.prevAperf[k] = ap; C.prevMperf[k] = mp; C.prevApOk[k] = okf;
     }
     if (fn) field_set(&C.freq, 1, fsum / fn);
+    if (!pkgRead)   /* nenhum núcleo começa no processador 0 */
+        msr_read_n(0, SAMPLE_MSRS + R_PKG_THERM, R_N - R_PKG_THERM, pkg + R_PKG_THERM, pkgOk + R_PKG_THERM);
 
-    v = 0;
-    ok = msr_read(0, MSR_PKG_ENERGY_STATUS, &v);
-    field_set(&C.pkgW, ok && C.prevPkgOk && C.energyUnit > 0, rapl_delta(v, C.prevPkgE) * C.energyUnit / dt);
-    C.prevPkgE = v; C.prevPkgOk = ok;
-    v = 0;
-    ok = msr_read(0, MSR_PP0_ENERGY_STATUS, &v);
-    field_set(&C.pp0W, ok && C.prevPp0Ok && C.energyUnit > 0, rapl_delta(v, C.prevPp0E) * C.energyUnit / dt);
-    C.prevPp0E = v; C.prevPp0Ok = ok;
+    int ok = pkgOk[R_PKG_THERM] && (pkg[R_PKG_THERM] & (1ULL << 31));
+    field_set(&C.pkgTemp, ok, C.tjmax - (double)((pkg[R_PKG_THERM] >> 16) & 0x7F));
+
+    ok = pkgOk[R_PKG_E];
+    field_set(&C.pkgW, ok && C.prevPkgOk && C.energyUnit > 0, rapl_delta(pkg[R_PKG_E], C.prevPkgE) * C.energyUnit / dt);
+    C.prevPkgE = pkg[R_PKG_E]; C.prevPkgOk = ok;
+    ok = pkgOk[R_PP0_E];
+    field_set(&C.pp0W, ok && C.prevPp0Ok && C.energyUnit > 0, rapl_delta(pkg[R_PP0_E], C.prevPp0E) * C.energyUnit / dt);
+    C.prevPp0E = pkg[R_PP0_E]; C.prevPp0Ok = ok;
 
     /* VID (Sandy/Ivy Bridge): bits 47:32, em 1/8192 V */
-    v = 0;
-    ok = msr_read(0, MSR_PERF_STATUS, &v) && ((v >> 32) & 0xFFFF);
-    field_set(&C.vid, ok, (double)((v >> 32) & 0xFFFF) / 8192.0);
+    ok = pkgOk[R_PERF] && ((pkg[R_PERF] >> 32) & 0xFFFF);
+    field_set(&C.vid, ok, (double)((pkg[R_PERF] >> 32) & 0xFFFF) / 8192.0);
     return fn > 0;
 }
 
@@ -316,7 +334,8 @@ static void cpu_sample(double dt, MonState *st)
     }
 
     MEMORYSTATUSEX ms = { sizeof ms };
-    if (GlobalMemoryStatusEx(&ms)) {
+    int msOk = GlobalMemoryStatusEx(&ms);   /* serve ao popup e ao tooltip */
+    if (msOk) {
         fmt_bytes(s1, 64, (double)(ms.ullTotalPhys - ms.ullAvailPhys));
         fmt_bytes(s2, 64, (double)ms.ullTotalPhys);
         appendf(L, K, L"Memória\t%s / %s (%lu%%)\n", s1, s2, ms.dwMemoryLoad);
@@ -342,7 +361,7 @@ static void cpu_sample(double dt, MonState *st)
     fmt_field(s2, 64, &C.freq, L"%.0f MHz");
     fmt_field(s3, 256, &C.pkgTemp, L"%.0f \x00B0" L"C");
     wchar_t r1[32] = L"\x2014", r2[32] = L"";
-    if (GlobalMemoryStatusEx(&ms)) {
+    if (msOk) {
         fmt_bytes(r1, 32, (double)(ms.ullTotalPhys - ms.ullAvailPhys));
         fmt_bytes(r2, 32, (double)ms.ullTotalPhys);
     }

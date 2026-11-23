@@ -448,7 +448,7 @@ static void nv_dump(void (*out)(const wchar_t *))
 
 const GpuSensors nv_sensors = {
     L"NVIDIA", 0x10DE,
-    nv_init, nv_shutdown,
+    nv_init, nv_shutdown, NULL,
     nv_temp, nv_clocks, nv_fan, nv_power, nv_activity, nv_pcie,
     nv_pstate,
     nv_dump,

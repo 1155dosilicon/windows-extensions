@@ -18,4 +18,7 @@ void      msr_close(void);
 int       msr_ready(void);
 /* lê o MSR no processador lógico `cpu` (fixa a afinidade da thread) */
 int       msr_read(int cpu, DWORD msr, ULONG64 *value);
+/* lê n MSRs no processador lógico `cpu` com uma troca de afinidade só; ok[i] = 1
+ * se a leitura i deu certo (senão value[i] = 0) */
+void      msr_read_n(int cpu, const DWORD *msr, int n, ULONG64 *value, int *ok);
 const wchar_t *msr_status_text(MsrStatus s);

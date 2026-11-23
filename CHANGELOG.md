@@ -10,6 +10,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
   - `net-monitor` (laranja): recebendo, enviando e uso do link por adaptador físico, com velocidade do link e IPv4. O cilindro é o % do link no adaptador mais ocupado.
 - O instalador e o desinstalador cuidam dos cinco programas, e a entrada em Aplicativos instalados passa a se chamar "Monitores de CPU, GPU, RAM, disco e rede".
 - As barras do popup podem ter rótulo próprio (o disco mostra o número do disco).
+- Os monitores gastam menos CPU, e fazem o Explorer gastar menos:
+  - o ícone da bandeja só é recriado e reenviado quando a imagem muda, e o tooltip só quando o texto muda (cada ícone novo custa ~2 ms de CPU no Explorer);
+  - o `net-monitor` lê só os contadores dos adaptadores físicos (antes pedia as estatísticas de todas as interfaces a cada amostra);
+  - o `gpu-monitor` faz uma leitura de desempenho do ADL por amostra, onde fazia três;
+  - o `cpu-monitor` lê os MSRs de cada núcleo numa ida só (uma troca de afinidade por núcleo, não por registrador).
+
+  Medido num Xeon E3-1270 V2, com atualização a cada 1 s, em ms de CPU por segundo: `gpu-monitor` de 13,0 para 10,5; `cpu-monitor` (com PawnIO) de 2,1 para 1,1; RAM, disco e rede de 1,8–2,6 para 0,45–0,9; Explorer de 18,3 para 15,3.
 - O repositório passa a se chamar `windows-extensions` (antes `cpu-gpu-monitor-windows`). Os nomes que as instalações usam (pasta, registro, `.exe`) não mudam.
 
 ## [1.1.0] - 2026-11-17
