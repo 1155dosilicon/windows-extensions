@@ -66,6 +66,7 @@ static UINT           g_msgTaskbarCreated;
 static NOTIFYICONDATAW g_nid;
 static HICON          g_icon;
 static int            g_ready;
+static int            g_tried;          /* init() já rodou ao menos uma vez */
 static LARGE_INTEGER  g_qpf, g_last;
 static MonState       g_st;
 static DWORD          g_popupClosedAt;
@@ -422,17 +423,26 @@ static void tray_update(int add)
 {
     HICON old = NULL;
     int newIcon = icon_refresh(&old);
+    /* o aviso de falha só depois que o init() falhou de fato */
+    const wchar_t *t = !g_tried ? D->label : !g_ready ? D->notFound : (g_st.tip[0] ? g_st.tip : D->label);
     wchar_t tip[128];
-    wcsncpy_s(tip, 128, g_ready ? g_st.tip : D->notFound, _TRUNCATE);
-    if (!add && !newIcon && !wcscmp(tip, g_nid.szTip)) return;   /* nada mudou */
-    wcscpy_s(g_nid.szTip, 128, tip);
-    g_nid.hIcon = g_icon;
-    g_nid.uFlags = NIF_TIP | NIF_SHOWTIP | (add || newIcon ? NIF_ICON : 0) | (add ? NIF_MESSAGE : 0);
+    wcsncpy_s(tip, 128, t, _TRUNCATE);
     if (add) {
+        /* O Windows guarda o tooltip do NIM_ADD e o usa como nome do ícone em
+         * Configurações (Outros ícones da bandeja): vai o nome do monitor, e o
+         * tooltip de verdade segue no NIM_MODIFY abaixo. */
+        wcsncpy_s(g_nid.szTip, 128, D->label, _TRUNCATE);
+        g_nid.hIcon = g_icon;
+        g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE;
         Shell_NotifyIconW(NIM_ADD, &g_nid);
         g_nid.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
-    } else {
+        newIcon = 0;   /* o ícone foi junto */
+    }
+    if (newIcon || wcscmp(tip, g_nid.szTip)) {   /* senão nada mudou: o Explorer nem é chamado */
+        wcscpy_s(g_nid.szTip, 128, tip);
+        g_nid.hIcon = g_icon;
+        g_nid.uFlags = NIF_TIP | NIF_SHOWTIP | (newIcon ? NIF_ICON : 0);
         Shell_NotifyIconW(NIM_MODIFY, &g_nid);
     }
     if (old) DestroyIcon(old);
@@ -718,6 +728,7 @@ static void do_sample(void)
 
 static void try_init(void)
 {
+    g_tried = 1;
     if (D->init()) {
         g_ready = 1;
         KillTimer(g_wnd, TIMER_RETRY);

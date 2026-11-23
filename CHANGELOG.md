@@ -10,6 +10,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
   - `net-monitor` (laranja): recebendo, enviando e uso do link por adaptador físico, com velocidade do link e IPv4. O cilindro é o % do link no adaptador mais ocupado.
 - O instalador e o desinstalador cuidam dos cinco programas, e a entrada em Aplicativos instalados passa a se chamar "Monitores de CPU, GPU, RAM, disco e rede".
 - As barras do popup podem ter rótulo próprio (o disco mostra o número do disco).
+- Em **Configurações → Personalização → Barra de tarefas → Outros ícones da bandeja do sistema**, cada ícone aparece com o nome do monitor. Antes aparecia a mensagem de falha da inicialização ("nova tentativa em 10 s"), que o Windows guarda do primeiro aparecimento do ícone; o instalador corrige isso também em quem já tinha instalado.
 - Os monitores gastam menos CPU, e fazem o Explorer gastar menos:
   - o ícone da bandeja só é recriado e reenviado quando a imagem muda, e o tooltip só quando o texto muda (cada ícone novo custa ~2 ms de CPU no Explorer);
   - o `net-monitor` lê só os contadores dos adaptadores físicos (antes pedia as estatísticas de todas as interfaces a cada amostra);

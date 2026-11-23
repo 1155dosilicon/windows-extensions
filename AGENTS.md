@@ -108,7 +108,7 @@ Não reinvente isso no monitor.
 
 1. Crie `src/<nome>-monitor/` com um `MonDesc` e um `wWinMain` como os existentes.
 2. Acrescente uma linha `cl` no `build.bat` e a cópia do `.exe` para o pacote.
-3. Acrescente o nome na lista `$apps` do `install.ps1` e do `uninstall.ps1`. Ela já cobre os arquivos copiados, o autostart e o encerramento dos processos.
+3. Acrescente o nome na lista `$apps` do `install.ps1` e do `uninstall.ps1`. Ela já cobre os arquivos copiados, o autostart e o encerramento dos processos. No `install.ps1`, ponha também o `label` do monitor em `$labels`: é o nome do ícone em Configurações → Barra de tarefas.
 4. Atualize o README (tabela de compatibilidade e "Como é medido").
 
 ## Git e versões

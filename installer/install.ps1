@@ -65,10 +65,18 @@ foreach ($app in $apps) {
 }
 
 # Windows 11: ícones novos vão para a área oculta (^). Promove todos para a barra.
+# O Windows também guarda o tooltip do primeiro aparecimento (InitialTooltip) como nome do ícone em
+# Configurações → Barra de tarefas → Outros ícones da bandeja, e não o atualiza mais. Até a 1.1.0
+# ficava ali a mensagem de falha da inicialização: grava o nome do monitor (o MonDesc.label).
+$labels = @{ 'cpu-monitor' = 'CPU'; 'gpu-monitor' = 'GPU'; 'ram-monitor' = 'RAM'; 'disk-monitor' = 'Disco'; 'net-monitor' = 'Rede' }
 Start-Sleep 2
 Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object {
     $p = Get-ItemProperty $_.PSPath
-    if ($p.ExecutablePath -like "$dst\*-monitor.exe") { Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord }
+    if ($p.ExecutablePath -like "$dst\*-monitor.exe") {
+        Set-ItemProperty $_.PSPath IsPromoted 1 -Type DWord
+        $label = $labels[[IO.Path]::GetFileNameWithoutExtension($p.ExecutablePath)]
+        if ($label) { Set-ItemProperty $_.PSPath InitialTooltip $label }
+    }
 }
 
 Write-Host "Monitores de CPU, GPU, RAM, disco e rede $version instalados em $dst"
