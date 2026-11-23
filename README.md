@@ -1,15 +1,18 @@
-# Monitores de CPU e GPU para a bandeja do Windows
+# Monitores de CPU, GPU, RAM, disco e rede para a bandeja do Windows
 
-Dois programas pequenos (cerca de 170 KB cada), em C puro (Win32), que colocam na bandeja da barra de tarefas um cilindro vertical que enche conforme o uso. São o equivalente, no Windows, das extensões do GNOME [`cpu-monitor-gnome`](https://github.com/1155dosilicon/cpu-monitor-gnome) e [`gpu-monitor-gnome`](https://github.com/1155dosilicon/gpu-monitor-gnome).
+Cinco programas pequenos (de 160 a 190 KB cada), em C puro (Win32), que colocam na bandeja da barra de tarefas um cilindro vertical que enche conforme o uso. Os dois primeiros são o equivalente, no Windows, das extensões do GNOME [`cpu-monitor-gnome`](https://github.com/1155dosilicon/cpu-monitor-gnome) e [`gpu-monitor-gnome`](https://github.com/1155dosilicon/gpu-monitor-gnome).
 
 - **`cpu-monitor`** (cilindro azul): uso, frequência, temperatura, energia e tensão da CPU, e memória RAM.
 - **`gpu-monitor`** (cilindro vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD e NVIDIA**.
+- **`ram-monitor`** (cilindro roxo): memória em uso, disponível, em espera, livre e modificada, confirmada, pools, paginação, e tipo, velocidade e slots dos módulos.
+- **`disk-monitor`** (cilindro verde): tempo ativo, leitura, gravação e tempo de resposta de cada disco físico, e espaço livre de cada unidade.
+- **`net-monitor`** (cilindro laranja): recebendo, enviando e uso do link de cada adaptador de rede, com velocidade do link e IPv4.
 
-Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeon E9173** (Polaris 12 "Lexa") e uma **NVIDIA GeForce GTX 550 Ti** (Fermi), mas funcionam com qualquer CPU e qualquer GPU AMD ou NVIDIA. Veja [Compatibilidade](#compatibilidade).
+Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeon E9173** (Polaris 12 "Lexa") e uma **NVIDIA GeForce GTX 550 Ti** (Fermi), mas funcionam com qualquer CPU e qualquer GPU AMD ou NVIDIA. RAM, disco e rede foram testados na mesma máquina: 4 módulos DDR3 1333, um RAID 0 Intel de HDs e um adaptador Wi-Fi USB TP-Link. Veja [Compatibilidade](#compatibilidade).
 
 | Ação | O que acontece |
 |---|---|
-| Passar o mouse | Tooltip com uso, temperatura e memória |
+| Passar o mouse | Tooltip com o resumo: uso e temperatura (CPU, GPU), memória (RAM), leitura e gravação (disco), recebendo e enviando (rede) |
 | Clique | Popup com todos os detalhes, atualizado ao vivo |
 | Clique direito | Menu: intervalo de atualização, modo do ícone (cilindro ou número), iniciar com o Windows, Gerenciador de Tarefas, sair |
 
@@ -30,22 +33,42 @@ PCIe                x8  (máx x8)
 Atividade (driver)  5%
 ```
 
+```
+RAM                                     Disco
+Em uso              4.2GiB / 11.9GiB    Tempo ativo         16%
+Disponível          7.8GiB              Leitura             0B/s
+  Em espera (cache) 4.9GiB              Gravação            1MiB/s
+  Livre             2.9GiB              Disco 0
+Modificada          57MiB                 Tipo              HD, RAID, 335.4GiB
+Confirmada          5.0GiB / 14.3GiB      Tempo de resposta 0.9 ms
+Paginação           entrada 21/s …        C:                289.2GiB livres de 334.6GiB
+Hardware            DDR3 1333 MT/s      [barras de tempo ativo por disco]
+Slots usados        4 de 4  DIMM
+                                        Rede
+                                        Uso do link         0%
+                                        Recebendo           2.6 kbit/s  (330B/s)
+                                        Enviando            1.3 kbit/s  (165B/s)
+                                        Wi-Fi
+                                          Link              130 Mbit/s
+                                          IPv4              192.168.0.6/24
+```
+
 Sensores que o hardware ou o driver não expõe aparecem como `N/A`. Uma leitura que falha três vezes seguidas aparece como `—`.
 
 ## Instalação
 
-1. Baixe o `Monitores-<versão>.zip` da [última versão](https://github.com/1155dosilicon/cpu-gpu-monitor-windows/releases/latest).
+1. Baixe o `Monitores-<versão>.zip` da [última versão](https://github.com/1155dosilicon/windows-extensions/releases/latest).
 2. Extraia o zip para qualquer pasta.
 3. Dê dois cliques em **`Instalar.cmd`**.
 
-Pronto: os dois ícones aparecem na bandeja e passam a abrir junto com o Windows. Não precisa de administrador, porque a instalação é só para o seu usuário.
+Pronto: os cinco ícones aparecem na bandeja e passam a abrir junto com o Windows. Se não quiser algum deles, use **clique direito → Iniciar com o Windows** (desmarca) e **Sair**. Não precisa de administrador, porque a instalação é só para o seu usuário.
 
 O instalador:
 
 - copia os programas para `%LOCALAPPDATA%\Programs\1155dosilicon`;
 - ativa o início automático (dá para desligar pelo clique direito no ícone);
-- registra **"Monitores de CPU e GPU"** em **Configurações → Aplicativos → Aplicativos instalados**;
-- tenta mostrar os dois ícones direto na barra. O Windows 11 costuma esconder ícones novos na área oculta (`^`). Se isso acontecer, arraste-os para a barra, ou ative-os em **Configurações → Personalização → Barra de tarefas → Outros ícones da bandeja do sistema**.
+- registra **"Monitores de CPU, GPU, RAM, disco e rede"** em **Configurações → Aplicativos → Aplicativos instalados**;
+- tenta mostrar os ícones direto na barra. O Windows 11 costuma esconder ícones novos na área oculta (`^`). Se isso acontecer, arraste-os para a barra, ou ative-os em **Configurações → Personalização → Barra de tarefas → Outros ícones da bandeja do sistema**.
 
 Para instalar sem o início automático, abra o PowerShell na pasta extraída e rode `.\install.ps1 -NoAutostart`.
 
@@ -61,7 +84,7 @@ Ler esses sensores exige administrador. Com o PawnIO instalado, o `cpu-monitor` 
 
 ## Desinstalação
 
-Vá em **Configurações → Aplicativos → Aplicativos instalados → Monitores de CPU e GPU → Desinstalar**, ou dê dois cliques em `Desinstalar.cmd` na pasta extraída.
+Vá em **Configurações → Aplicativos → Aplicativos instalados → Monitores de CPU, GPU, RAM, disco e rede → Desinstalar**, ou dê dois cliques em `Desinstalar.cmd` na pasta extraída.
 
 Isso remove os programas, o início automático e a entrada em Aplicativos instalados. Suas preferências ficam salvas para uma reinstalação. Para apagar tudo, rode `.\uninstall.ps1 -Purge`.
 
@@ -83,6 +106,9 @@ Ficam no menu do clique direito e são salvas em `HKCU\Software\1155dosilicon\<a
 | `gpu-monitor` | GPUs **AMD** com driver Adrenalin ou Pro, e GPUs **NVIDIA** com o driver GeForce/Studio/RTX | Usa a primeira placa AMD ou NVIDIA que o Windows listar (normalmente a do monitor principal). Sem nenhuma das duas, fica aguardando e mostra o aviso no ícone. Em GeForce antigas (Fermi e Kepler), energia e RPM da ventoinha costumam ficar `N/A`, porque o driver não os informa. |
 | `cpu-monitor` | Qualquer CPU x64 | Uso, utilidade, frequência e memória. |
 | `cpu-monitor` + PawnIO | CPUs **Intel** | Temperatura (DTS), energia (RAPL), APERF/MPERF e tensão (VID). Em AMD, esses campos ficam `N/A`. |
+| `ram-monitor` | Qualquer PC | Tipo, velocidade e slots vêm do SMBIOS do firmware. Em máquinas virtuais costumam ficar `N/A`. |
+| `disk-monitor` | Discos SATA, NVMe, USB, RAID | Até 32 discos físicos. Unidades de rede e de CD não entram. |
+| `net-monitor` | Ethernet, Wi-Fi e outros adaptadores físicos | Adaptadores virtuais (VPN, Hyper-V) ficam de fora, para o tráfego não ser contado duas vezes. |
 
 ## Como é medido
 
@@ -114,13 +140,41 @@ A placa é a primeira do DXGI com `VendorId 0x1002` (AMD) ou `0x10DE` (NVIDIA). 
 
 O módulo `IntelMSR` só permite **ler** uma lista fixa de registradores. Nada é escrito no processador.
 
+### RAM (`ram-monitor.exe`)
+
+- **Em uso:** total − disponível, de `GlobalMemoryStatusEx`. O cilindro é (em uso / total).
+- **Disponível** = em espera + livre. **Em espera** (as três prioridades do standby), **livre** e **modificada** vêm dos contadores `Memory` do PDH.
+- **Confirmada, cache do sistema e pools** vêm de `GetPerformanceInfo`.
+- **Paginação:** `Pages Input/sec` e `Pages Output/sec` (páginas lidas e gravadas no disco por segundo no intervalo).
+- **Hardware:** tabelas SMBIOS tipo 17 (`GetSystemFirmwareTable`), sem administrador. A velocidade é a configurada pelo firmware, e o "máx" é a nominal dos módulos, quando for maior.
+- **Reservada (hardware):** memória instalada (`GetPhysicallyInstalledSystemMemory`) − memória visível ao Windows.
+
+### Disco (`disk-monitor.exe`)
+
+O gerenciador de partições do Windows mantém contadores acumulados por disco físico, lidos com `IOCTL_DISK_PERFORMANCE` (sem administrador; são os mesmos por trás do `PhysicalDisk` do PDH):
+
+- **Tempo ativo:** 1 − Δtempo ocioso / Δinstante da consulta, os dois no relógio do próprio contador. O cilindro é o disco mais ocupado.
+- **Leitura / gravação:** Δbytes / Δt.
+- **Tempo de resposta:** Δ(tempo gasto em leituras e gravações) / Δ(número de operações). Sem operações no intervalo, é 0.
+- **Tipo:** SSD ou HD pela penalidade de busca (`StorageDeviceSeekPenaltyProperty`), barramento e tamanho do disco.
+- **Unidades:** cada letra é ligada ao disco pelo `IOCTL_STORAGE_GET_DEVICE_NUMBER`. O espaço livre vem de `GetDiskFreeSpaceEx`.
+
+Os discos são abertos e fechados a cada amostra, então discos USB aparecem e somem sozinhos, e o programa não impede a remoção segura.
+
+### Rede (`net-monitor.exe`)
+
+- **Recebendo / enviando:** Δoctetos / Δt dos contadores de 64 bits de `GetIfTable2`, mostrados em bits/s (como a velocidade do link) e em bytes/s.
+- **Uso do link:** o maior entre recebendo/link e enviando/link, no adaptador mais ocupado. É o que enche o cilindro. Num link de 1 Gbit/s, navegar normalmente fica perto de 0%: o cilindro só enche de verdade em downloads ou cópias grandes.
+- **Total:** octetos acumulados desde que o adaptador ligou (boot ou reconexão).
+- Só entram interfaces de hardware (`HardwareInterface`), sem as de filtro e a de loopback.
+
 ## Compilar do código-fonte
 
 Requisitos: Visual Studio 2022 Build Tools com a carga de trabalho **"Desenvolvimento para desktop com C++"** (inclui o Windows SDK).
 
 ```powershell
-git clone https://github.com/1155dosilicon/cpu-gpu-monitor-windows.git
-cd cpu-gpu-monitor-windows
+git clone https://github.com/1155dosilicon/windows-extensions.git
+cd windows-extensions
 .\build.bat
 ```
 
@@ -128,7 +182,7 @@ O `build.bat` encontra o MSVC sozinho (pelo `vswhere`) e gera:
 
 | Saída | Conteúdo |
 |---|---|
-| `build\` | `gpu-monitor.exe`, `cpu-monitor.exe`, `IntelMSR.bin` |
+| `build\` | `gpu-monitor.exe`, `cpu-monitor.exe`, `ram-monitor.exe`, `disk-monitor.exe`, `net-monitor.exe`, `IntelMSR.bin` |
 | `dist\Monitores-<versão>\` | O pacote de instalação, o mesmo publicado nas versões. Rode o `Instalar.cmd` de dentro dele. |
 | `dist\Monitores-<versão>.zip` | O pacote compactado |
 
@@ -137,6 +191,9 @@ Para testar as leituras sem a bandeja (imprime duas amostras e os dados brutos):
 ```powershell
 .\build\gpu-monitor.exe --dump | Out-Host
 .\build\cpu-monitor.exe --dump | Out-Host      # rode elevado para ver os MSRs
+.\build\ram-monitor.exe --dump | Out-Host
+.\build\disk-monitor.exe --dump | Out-Host
+.\build\net-monitor.exe --dump | Out-Host
 ```
 
 O CI do GitHub compila a cada push. Uma tag `vX.Y.Z` publica a versão com o zip anexado (veja [AGENTS.md](AGENTS.md#publicar-uma-versão)).
@@ -154,6 +211,9 @@ O CI do GitHub compila a cada push. Uma tag `vX.Y.Z` publica a versão com o zip
 | `src/gpu-monitor/nv.c` | Sensores NVIDIA via NVML, com NVAPI de reserva |
 | `src/cpu-monitor/cpu.c` | Uso por processador, frequência, memória, sensores MSR |
 | `src/cpu-monitor/msr.c` | Acesso ao PawnIO + módulo IntelMSR |
+| `src/ram-monitor/ram.c` | Memória (GlobalMemoryStatusEx, PDH, GetPerformanceInfo) e módulos (SMBIOS) |
+| `src/disk-monitor/disk.c` | Discos físicos (IOCTL_DISK_PERFORMANCE) e unidades |
+| `src/net-monitor/net.c` | Adaptadores de rede (GetIfTable2) |
 | `third_party/IntelMSR/` | `IntelMSR.bin` (PawnIO.Modules 0.2.11, LGPL-2.1) e licença |
 | `installer/` | `Instalar.cmd`, `Desinstalar.cmd`, `install.ps1`, `uninstall.ps1` (vão para o pacote) |
 | `AGENTS.md` | Guia para agentes de IA e contribuidores mexerem no código |

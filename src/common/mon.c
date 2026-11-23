@@ -458,7 +458,8 @@ static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
                     RECT lr = { x - gap / 2, y + bh + SC(2), x + bw + gap / 2, y + bh + SC(20) };
                     SetTextColor(dc, pal.fg);
                     DrawTextW(dc, t, -1, &lr, DT_CENTER | DT_TOP | DT_SINGLELINE);
-                    _snwprintf_s(t, 8, _TRUNCATE, L"%d", i);
+                    if (g_st.barNames[i][0]) wcsncpy_s(t, 8, g_st.barNames[i], _TRUNCATE);
+                    else _snwprintf_s(t, 8, _TRUNCATE, L"%d", i);
                     OffsetRect(&lr, 0, SC(14));
                     SetTextColor(dc, pal.dim);
                     DrawTextW(dc, t, -1, &lr, DT_CENTER | DT_TOP | DT_SINGLELINE);
@@ -736,7 +737,10 @@ static int run_dump(void)
             out_w(st.lines);
             out_w(L"\n");
             for (int k = 0; k < st.nbars; k++) {
-                _snwprintf_s(t, 64, _TRUNCATE, L"%s%d:%.0f%%", k ? L"  " : L"barras  ", k, st.bars[k]);
+                wchar_t nm[8];
+                if (st.barNames[k][0]) wcsncpy_s(nm, 8, st.barNames[k], _TRUNCATE);
+                else _snwprintf_s(nm, 8, _TRUNCATE, L"%d", k);
+                _snwprintf_s(t, 64, _TRUNCATE, L"%s%s:%.0f%%", k ? L"  " : L"barras  ", nm, st.bars[k]);
                 out_w(t);
             }
             if (st.nbars) out_w(L"\n");

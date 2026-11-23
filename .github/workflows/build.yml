@@ -48,4 +48,4 @@ jobs:
           if (-not $inside) { throw "CHANGELOG.md não tem a seção ## [$v]" }
           $notes = ($notes -join "`n").Trim() + "`n`n**Instalação:** baixe o zip abaixo, extraia e dê dois cliques em ``Instalar.cmd``. Detalhes no [README](https://github.com/${{ github.repository }}#instalação)."
           Set-Content notes.md $notes -Encoding utf8
-          gh release create $env:GITHUB_REF_NAME "dist/Monitores-$v.zip" --title "Monitores de CPU e GPU $v" --notes-file notes.md
+          gh release create $env:GITHUB_REF_NAME "dist/Monitores-$v.zip" --title "Monitores de CPU, GPU, RAM, disco e rede $v" --notes-file notes.md

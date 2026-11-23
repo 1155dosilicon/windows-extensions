@@ -1,5 +1,5 @@
 @echo off
-rem Compila gpu-monitor.exe e cpu-monitor.exe com o MSVC e monta o pacote de instalacao:
+rem Compila os monitores (cpu, gpu, ram, disco e rede) com o MSVC e monta o pacote de instalacao:
 rem   build\                       executaveis compilados
 rem   dist\Monitores-<versao>\     pasta pronta para instalar (Instalar.cmd)
 rem   dist\Monitores-<versao>.zip  a mesma pasta compactada
@@ -29,6 +29,15 @@ cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\gpu-monitor\nv.c src
 cl %CFLAGS% src\cpu-monitor\cpu.c src\cpu-monitor\msr.c src\common\mon.c /Fe:build\cpu-monitor.exe ^
    /link /SUBSYSTEM:WINDOWS %LIBS% powrprof.lib || exit /b 1
 
+cl %CFLAGS% src\ram-monitor\ram.c src\common\mon.c /Fe:build\ram-monitor.exe ^
+   /link /SUBSYSTEM:WINDOWS %LIBS% || exit /b 1
+
+cl %CFLAGS% src\disk-monitor\disk.c src\common\mon.c /Fe:build\disk-monitor.exe ^
+   /link /SUBSYSTEM:WINDOWS %LIBS% || exit /b 1
+
+cl %CFLAGS% src\net-monitor\net.c src\common\mon.c /Fe:build\net-monitor.exe ^
+   /link /SUBSYSTEM:WINDOWS %LIBS% iphlpapi.lib || exit /b 1
+
 copy /y third_party\IntelMSR\IntelMSR.bin build\ >nul
 del build\*.obj 2>nul
 
@@ -37,6 +46,9 @@ if exist "%PKG%" rmdir /s /q "%PKG%"
 mkdir "%PKG%" || exit /b 1
 copy /y build\gpu-monitor.exe "%PKG%\" >nul || exit /b 1
 copy /y build\cpu-monitor.exe "%PKG%\" >nul || exit /b 1
+copy /y build\ram-monitor.exe "%PKG%\" >nul || exit /b 1
+copy /y build\disk-monitor.exe "%PKG%\" >nul || exit /b 1
+copy /y build\net-monitor.exe "%PKG%\" >nul || exit /b 1
 copy /y build\IntelMSR.bin    "%PKG%\" >nul || exit /b 1
 copy /y third_party\IntelMSR\COPYING "%PKG%\IntelMSR-LICENCA.txt" >nul || exit /b 1
 copy /y installer\* "%PKG%\" >nul || exit /b 1

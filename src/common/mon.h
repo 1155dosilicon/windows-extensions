@@ -35,6 +35,7 @@ typedef struct {
     wchar_t lines[4096];        /* "Rótulo\tValor\n" ... */
     int     nbars;              /* barras (ex.: uso por núcleo) */
     double  bars[MON_MAX_BARS];
+    wchar_t barNames[MON_MAX_BARS][8];  /* opcional: rótulo de cada barra (vazio = índice) */
     wchar_t barsLabel[32];
 } MonState;
 

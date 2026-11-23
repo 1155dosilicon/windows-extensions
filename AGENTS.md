@@ -1,6 +1,6 @@
-# Monitores de CPU e GPU para Windows: guia para agentes
+# Monitores de CPU, GPU, RAM, disco e rede para Windows: guia para agentes
 
-Dois programas de bandeja em **C17 puro + Win32**, compilados com **MSVC**, sem dependências além das DLLs do sistema: `gpu-monitor.exe` (GPUs AMD e NVIDIA) e `cpu-monitor.exe`. Cada um desenha um cilindro de uso no ícone da bandeja e mostra um popup com os detalhes. A interface fica em `src/common/mon.c`, e cada monitor só fornece as leituras. Só Windows 10 1703+/11 x64.
+Cinco programas de bandeja em **C17 puro + Win32**, compilados com **MSVC**, sem dependências além das DLLs do sistema: `gpu-monitor.exe` (GPUs AMD e NVIDIA), `cpu-monitor.exe`, `ram-monitor.exe`, `disk-monitor.exe` e `net-monitor.exe`. Cada um desenha um cilindro de uso no ícone da bandeja e mostra um popup com os detalhes. A interface fica em `src/common/mon.c`, e cada monitor só fornece as leituras. Só Windows 10 1703+/11 x64.
 
 Textos para o usuário, comentários e docs ficam em **pt-BR**. O README é a documentação para o usuário; este arquivo é para quem mexe no código.
 
@@ -10,6 +10,7 @@ Textos para o usuário, comentários e docs ficam em **pt-BR**. O README é a do
 .\build.bat                                   # compila em build\ e monta dist\Monitores-<VERSION>\ + .zip
 .\build\cpu-monitor.exe --dump | Out-Host     # 2 amostras de 1 s + dados brutos, sem bandeja
 .\build\gpu-monitor.exe --dump | Out-Host     # (cpu: rode elevado para incluir os MSRs)
+.\build\disk-monitor.exe --dump | Out-Host    # idem para ram-monitor e net-monitor
 .\dist\Monitores-<VERSION>\Instalar.cmd       # instala de verdade (substitui a instalação do usuário)
 ```
 
@@ -39,6 +40,9 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 | `src/gpu-monitor/sensors.h` | `GpuId` (LUID e IDs PCI vindos do DXGI) e `GpuSensors`, a interface que cada backend de fabricante implementa |
 | `src/gpu-monitor/adl.c` | Backend AMD (`adl_sensors`): AMD Display Library carregada em tempo de execução (`atiadlxx.dll`), com as estruturas do SDK redeclaradas. Overdrive N com fallback para Overdrive 5. |
 | `src/gpu-monitor/nv.c` | Backend NVIDIA (`nv_sensors`): NVML (`nvml.dll`, em `System32` ou `NVSMI` nos drivers antigos) com fallback para NVAPI (`nvapi64.dll`, funções por `nvapi_QueryInterface` + IDs do `nvapi_interface.h`). Estruturas redeclaradas dos SDKs públicos. Casa a placa pelo LUID ou pelos IDs PCI (NVAPI) e pelo barramento (NVML). |
+| `src/ram-monitor/ram.c` | `MonDesc` da RAM: `GlobalMemoryStatusEx`, contadores `Memory` do PDH (em espera, modificada, livre, paginação), `GetPerformanceInfo` (confirmada, pools), módulos pelo SMBIOS tipo 17 |
+| `src/disk-monitor/disk.c` | `MonDesc` do disco: `\\.\PhysicalDriveN` aberto com acesso 0 a cada amostra, `IOCTL_DISK_PERFORMANCE` (tempo ativo, bytes, resposta), descrição por `IOCTL_STORAGE_QUERY_PROPERTY`, letras ligadas ao disco por `IOCTL_STORAGE_GET_DEVICE_NUMBER`. Uma barra por disco, com o número do disco como rótulo. |
+| `src/net-monitor/net.c` | `MonDesc` da rede: `GetIfTable2` (só `HardwareInterface`, sem filtro/loopback), adaptadores casados pelo `NET_LUID`, IPv4 por `GetUnicastIpAddressTable` |
 | `installer/` | Vai inteiro para o pacote. `install.ps1` instala de `$PSScriptRoot`; `uninstall.ps1` também é copiado para a pasta instalada. |
 | `build.bat` | Compilação e montagem do pacote. A lista de arquivos do pacote está aqui. |
 | `.github/workflows/build.yml` | CI: compila em `windows-latest`; em tag `v*`, publica a versão |
@@ -53,7 +57,7 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
    - `title`: a primeira linha do popup;
    - `tip`: o tooltip, até 127 caracteres;
    - `lines`: linhas `"Rótulo\tValor\n"`, num buffer de 4096 `wchar_t`. Use `appendf()`, que trunca com segurança. Rótulo com espaços à esquerda é uma sublinha indentada.
-   - `bars`/`nbars`/`barsLabel`: as barras no pé do popup (máximo de `MON_MAX_BARS` = 64).
+   - `bars`/`nbars`/`barsLabel`: as barras no pé do popup (máximo de `MON_MAX_BARS` = 64). `barNames[i]` é opcional: vazio, a barra mostra o índice `i`.
 3. `dump(out)` (opcional) imprime os dados brutos no `--dump`. `shutdown()` libera tudo.
 
 **`Field`** é como todo sensor deve ser guardado. Chame `field_set(&f, ok, valor)` a cada amostra e formate com `fmt_field()`. Ele implementa a regra que aparece para o usuário:
@@ -81,17 +85,19 @@ Não reinvente isso no monitor.
 - **MSRs só por leitura**, e só os que o módulo `IntelMSR.bin` permite (é uma lista fixa do PawnIO.Modules 0.2.11). Para ler um MSR novo, confirme que o módulo o aceita (senão `msr_read` falha e o campo fica `N/A`). Nunca escreva em MSR. Toda leitura MSR fica atrás de `msr_ready()`, e o caminho sem PawnIO precisa continuar completo.
 - **GPU = AMD ou NVIDIA, por backend.** A placa é a primeira do DXGI cujo `VendorId` tem um `GpuSensors` em `BACKENDS[]` (`0x1002` → `adl_sensors`, `0x10DE` → `nv_sensors`). Suportar outra marca (Intel, por exemplo) é um backend novo que implementa `sensors.h` e entra nessa lista, não um `if` por fabricante espalhado no `gpu.c`. Os dados genéricos (D3DKMT, PDH, DXGI) já servem para qualquer marca. Num backend, leitura que a placa não tem retorna 0 (vira `N/A`); campo opcional da interface (`pstate`) pode ser `NULL`, e aí a linha nem aparece no popup.
 - **NVIDIA: NVML primeiro, NVAPI de reserva.** As GeForce antigas (testado na GTX 550 Ti, driver 391.35) respondem "Not Supported" no NVML para clocks, uso, energia e PCIe, mas o NVAPI informa. Use só funções do NVAPI público (as do `nvapi_interface.h` do SDK aberto da NVIDIA) e confira a struct e a versão (`MAKE_NVAPI_VERSION`) no `nvapi.h` antes de chamar.
-- **Limites fixos:** 64 processadores lógicos (`MAXCPU`) e 64 motores de GPU (`MAX_NODES`). Não leia além desses limites.
+- **Limites fixos:** 64 processadores lógicos (`MAXCPU`), 64 motores de GPU (`MAX_NODES`), 32 discos físicos (`MAX_DISKS`), 32 adaptadores de rede (`MAX_IF`) e 32 módulos de memória (`MAX_MODULES`). Não leia além desses limites.
+- **Disco: nunca deixe handle aberto.** O `disk-monitor` abre `\\.\PhysicalDriveN` e as letras com acesso 0 e fecha na mesma amostra: um handle parado impediria a remoção segura de discos USB. Só use IOCTLs `FILE_ANY_ACCESS`, que não precisam de administrador.
+- **Rede: só adaptadores físicos.** Contar interfaces virtuais ou de filtro somaria o mesmo tráfego duas vezes.
 - **Interface só no núcleo.** Monitores não criam janelas nem ícones: tudo passa por `MonState`. Escalone tamanhos com o DPI (macro `SC()` em `mon.c`) e respeite o tema claro/escuro (`light_theme()`).
 - **Codificação:**
   - `.c`/`.h` em UTF-8 sem BOM (o `build.bat` compila com `/utf-8`), com literais `L"..."`;
   - `.ps1` em **UTF-8 com BOM**, senão o Windows PowerShell 5.1 estraga os acentos;
   - `.cmd`/`.bat` só em ASCII (sem acentos).
-- **Instalador por usuário.** Nada de `HKLM`, `Program Files` nem admin obrigatório. O `uninstall.ps1` tem que funcionar rodando de dentro da própria pasta que ele apaga (por isso faz `Set-Location $env:TEMP`). Arquivo novo no pacote precisa entrar em três lugares: no `build.bat` (cópia para `dist`), no `$files` do `install.ps1` e, se for executável, nas listas de processos dos dois scripts.
+- **Instalador por usuário.** Nada de `HKLM`, `Program Files` nem admin obrigatório. O `uninstall.ps1` tem que funcionar rodando de dentro da própria pasta que ele apaga (por isso faz `Set-Location $env:TEMP`). Arquivo novo no pacote precisa entrar em três lugares: no `build.bat` (cópia para `dist`), no `$files` do `install.ps1` e, se for um monitor (`.exe`), na lista `$apps` dos dois scripts (ela alimenta os arquivos, o autostart e o encerramento dos processos).
 
 ### Adicionar um sensor
 
-1. Acrescente um `Field` na struct de estado do monitor (`C` em `cpu.c`, `G` em `gpu.c`).
+1. Acrescente um `Field` na struct de estado do monitor (`C` em `cpu.c`, `G` em `gpu.c`, `R` em `ram.c`, `K` em `disk.c`, `N` em `net.c`; nos dois últimos, por disco em `Disk` e por adaptador em `Iface`).
 2. Leia o sensor em `sample()` e chame `field_set()` em **toda** amostra, com sucesso ou falha. Na GPU, sensor de fabricante entra como função nova em `GpuSensors` (`sensors.h`), implementada em todos os backends: retornar 0 já basta onde não existe. Se for opcional, aceite `NULL` no `gpu.c`, como o `pstate`.
 3. Formate com `fmt_field()` e acrescente com `appendf()` em `st->lines`.
 4. Inclua o valor bruto no `dump()`.
@@ -101,7 +107,7 @@ Não reinvente isso no monitor.
 
 1. Crie `src/<nome>-monitor/` com um `MonDesc` e um `wWinMain` como os existentes.
 2. Acrescente uma linha `cl` no `build.bat` e a cópia do `.exe` para o pacote.
-3. Atualize o `$files` e o laço de autostart do `install.ps1`, e as listas de processos do `install.ps1` e do `uninstall.ps1`.
+3. Acrescente o nome na lista `$apps` do `install.ps1` e do `uninstall.ps1`. Ela já cobre os arquivos copiados, o autostart e o encerramento dos processos.
 4. Atualize o README (tabela de compatibilidade e "Como é medido").
 
 ## Git e versões
