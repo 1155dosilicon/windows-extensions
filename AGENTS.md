@@ -33,7 +33,7 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 | Arquivo | O que tem |
 |---|---|
 | `src/common/mon.h` | O contrato entre o núcleo e os monitores: `MonDesc`, `MonState`, `Field` |
-| `src/common/mon.c` | Ícone (cilindro desenhado em ARGB com supersampling), bandeja, tooltip, popup (layout por DPI, tema claro/escuro), menu, preferências no registro, autostart, `--dump`, laço de mensagens |
+| `src/common/mon.c` | Ícone (cilindro desenhado em ARGB com supersampling, recriado só quando a imagem muda), bandeja (o Explorer só é chamado quando o ícone ou o tooltip mudam), tooltip, popup (layout por DPI, tema claro/escuro), menu, preferências no registro, autostart, `--dump`, laço de mensagens |
 | `src/cpu-monitor/cpu.c` | `MonDesc` da CPU: topologia, uso por processador lógico (`NtQuerySystemInformation`), PDH (`% Processor Performance`/`Utility`), memória, leitura dos MSRs, autoelevação |
 | `src/cpu-monitor/msr.c` | Carrega o `PawnIOLib.dll`, carrega o `IntelMSR.bin` (precisa estar ao lado do `.exe`), `msr_read()` fixando a afinidade no processador lógico |
 | `src/gpu-monitor/gpu.c` | `MonDesc` da GPU: acha a placa (DXGI, primeira com backend em `BACKENDS[]`), uso por motor (`D3DKMTQueryStatistics`), VRAM (PDH filtrado por LUID), redetecção depois de reinstalar o driver. Os sensores passam pelo `GpuSensors` do fabricante. |

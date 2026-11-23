@@ -126,14 +126,47 @@ static void autostart_set(int on)
     }
 }
 
+#define THEME_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+
 static int light_theme(const wchar_t *value)
 {
     DWORD v = 0, sz = sizeof v;
-    if (RegGetValueW(HKEY_CURRENT_USER,
-                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     value, RRF_RT_REG_DWORD, NULL, &v, &sz) != ERROR_SUCCESS)
+    if (RegGetValueW(HKEY_CURRENT_USER, THEME_KEY, value, RRF_RT_REG_DWORD, NULL, &v, &sz) != ERROR_SUCCESS)
         return 0;
     return v != 0;
+}
+
+/* Tema da barra de tarefas, que dá a cor do ícone. É relido só quando a chave
+ * do registro muda: o aviso do próprio registro chega também ao cpu-monitor
+ * elevado, que pode não receber o WM_SETTINGCHANGE do Explorer. Sem a chave,
+ * lê a cada amostra. */
+static HKEY   g_themeKey;
+static HANDLE g_themeEv;
+static int    g_lightBar;
+
+static void theme_init(void)
+{
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, THEME_KEY, 0, KEY_NOTIFY, &g_themeKey) != ERROR_SUCCESS) {
+        g_themeKey = NULL;
+        return;
+    }
+    g_themeEv = CreateEventW(NULL, FALSE, TRUE, NULL);   /* sinalizado: força a 1ª leitura */
+    if (!g_themeEv) { RegCloseKey(g_themeKey); g_themeKey = NULL; }
+}
+
+static void theme_refresh(void)
+{
+    if (g_themeEv) {
+        if (WaitForSingleObject(g_themeEv, 0) != WAIT_OBJECT_0) return;   /* nada mudou */
+        /* religa o aviso antes de ler, para não perder uma mudança no meio */
+        if (RegNotifyChangeKeyValue(g_themeKey, FALSE, REG_NOTIFY_CHANGE_LAST_SET, g_themeEv, TRUE) != ERROR_SUCCESS) {
+            CloseHandle(g_themeEv);
+            RegCloseKey(g_themeKey);
+            g_themeEv = NULL;
+            g_themeKey = NULL;
+        }
+    }
+    g_lightBar = light_theme(L"SystemUsesLightTheme");
 }
 
 /* ------------------------------------------------------------ o ícone */
@@ -152,46 +185,56 @@ static RGBf mix(RGBf a, RGBf b, double t)
     return o;
 }
 
-static int in_ellipse(double x, double y, double cx, double cy, double rx, double ry)
+/* Meia largura, na altura y, da elipse de centro (cx, cy) e raios rx, ry: o
+ * ponto (x, y) está dentro dela se |x - cx| <= meia largura. Negativa se a
+ * linha não corta a elipse. */
+static double half_width(double y, double cy, double rx, double ry)
 {
-    if (rx <= 0 || ry <= 0) return 0;
-    double dx = (x - cx) / rx, dy = (y - cy) / ry;
-    return dx * dx + dy * dy <= 1.0;
+    if (rx <= 0 || ry <= 0) return -1;
+    double dy = (y - cy) / ry, k = 1.0 - dy * dy;
+    return k < 0 ? -1 : rx * sqrt(k);
 }
 
-/* corpo do cilindro: retângulo [cx-rx, cx+rx] x [yt, yb] + elipses do topo e da base */
-static int in_cyl(double x, double y, double cx, double rx, double ry, double yt, double yb)
+/* O bitmap de cor e a máscara são criados uma vez por tamanho e reaproveitados:
+ * o CreateIconIndirect copia os bitmaps, e criar um DIB custa ~250 µs. */
+static HBITMAP g_bmColor, g_bmMask;
+static void   *g_bmBits;
+static int     g_bmS;
+
+static void icon_bitmaps_free(void)
 {
-    if (x >= cx - rx && x <= cx + rx && y >= yt && y <= yb) return 1;
-    return in_ellipse(x, y, cx, yt, rx, ry) || in_ellipse(x, y, cx, yb, rx, ry);
+    if (g_bmColor) DeleteObject(g_bmColor);
+    if (g_bmMask) DeleteObject(g_bmMask);
+    g_bmColor = g_bmMask = NULL;
+    g_bmBits = NULL;
+    g_bmS = 0;
 }
 
 static HICON icon_from_argb(int s, const DWORD *argb)
 {
-    BITMAPV5HEADER bh = { 0 };
-    bh.bV5Size = sizeof bh;
-    bh.bV5Width = s;
-    bh.bV5Height = -s;
-    bh.bV5Planes = 1;
-    bh.bV5BitCount = 32;
-    bh.bV5Compression = BI_BITFIELDS;
-    bh.bV5RedMask = 0x00FF0000;
-    bh.bV5GreenMask = 0x0000FF00;
-    bh.bV5BlueMask = 0x000000FF;
-    bh.bV5AlphaMask = 0xFF000000;
-
-    void *bits;
-    HDC dc = GetDC(NULL);
-    HBITMAP color = CreateDIBSection(dc, (BITMAPINFO *)&bh, DIB_RGB_COLORS, &bits, NULL, 0);
-    ReleaseDC(NULL, dc);
-    if (!color) return NULL;
-    memcpy(bits, argb, (size_t)s * s * 4);
-    HBITMAP mask = CreateBitmap(s, s, 1, 1, NULL);
-    ICONINFO ii = { TRUE, 0, 0, mask, color };
-    HICON ic = CreateIconIndirect(&ii);
-    DeleteObject(color);
-    DeleteObject(mask);
-    return ic;
+    if (s != g_bmS) {
+        icon_bitmaps_free();
+        BITMAPV5HEADER bh = { 0 };
+        bh.bV5Size = sizeof bh;
+        bh.bV5Width = s;
+        bh.bV5Height = -s;
+        bh.bV5Planes = 1;
+        bh.bV5BitCount = 32;
+        bh.bV5Compression = BI_BITFIELDS;
+        bh.bV5RedMask = 0x00FF0000;
+        bh.bV5GreenMask = 0x0000FF00;
+        bh.bV5BlueMask = 0x000000FF;
+        bh.bV5AlphaMask = 0xFF000000;
+        HDC dc = GetDC(NULL);
+        g_bmColor = CreateDIBSection(dc, (BITMAPINFO *)&bh, DIB_RGB_COLORS, &g_bmBits, NULL, 0);
+        ReleaseDC(NULL, dc);
+        g_bmMask = CreateBitmap(s, s, 1, 1, NULL);
+        if (!g_bmColor || !g_bmMask) { icon_bitmaps_free(); return NULL; }
+        g_bmS = s;
+    }
+    memcpy(g_bmBits, argb, (size_t)s * s * 4);
+    ICONINFO ii = { TRUE, 0, 0, g_bmMask, g_bmColor };
+    return CreateIconIndirect(&ii);
 }
 
 /* Cobertura (0..1) de um texto branco desenhado pelo GDI, por pixel. */
@@ -234,27 +277,21 @@ static void text_coverage(int s, const wchar_t *txt, double *cov)
     DeleteDC(dc);
 }
 
-static HICON make_icon(double usage)
+/* Desenha o ícone em px (s*s ARGB). pct = 1: o número v (modo percentual);
+ * pct = 0: o cilindro cheio até a fração v (0..1). Devolve 0 se faltou memória. */
+static int draw_icon(int pct, double v, int s, int light, DWORD *px)
 {
-    UINT dpi = GetDpiForSystem();
-    int s = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
-    if (s < 16) s = 16;
-    if (s > 64) s = 64;
-
-    DWORD  *px  = calloc((size_t)s * s, sizeof(DWORD));
-    double *cov = calloc((size_t)s * s, sizeof(double));
-    if (!px || !cov) { free(px); free(cov); return NULL; }
-
-    int light = light_theme(L"SystemUsesLightTheme");
     RGBf fg  = light ? rgbf(RGB(32, 32, 32)) : rgbf(RGB(240, 240, 240));
     RGBf acc = rgbf(D->accent);
     RGBf top = mix(acc, rgbf(RGB(255, 255, 255)), 0.35);
+    memset(px, 0, (size_t)s * s * sizeof *px);
 
-    if (g_mode == 1 && usage >= 0) {
+    if (pct) {
         /* modo percentual: número + barrinha da cor do monitor embaixo */
+        double *cov = calloc((size_t)s * s, sizeof(double));
+        if (!cov) return 0;
         wchar_t t[8];
-        int u = (int)floor(usage + 0.5);
-        _snwprintf_s(t, 8, _TRUNCATE, L"%d", u);
+        _snwprintf_s(t, 8, _TRUNCATE, L"%d", (int)v);
         text_coverage(s, t, cov);
         int bar = s / 8 < 2 ? 2 : s / 8;
         for (int y = 0; y < s; y++)
@@ -266,60 +303,131 @@ static HICON make_icon(double usage)
                 px[y * s + x] = ((DWORD)A << 24) | ((DWORD)(c.r * 255) << 16) |
                                 ((DWORD)(c.g * 255) << 8) | (DWORD)(c.b * 255);
             }
-    } else {
-        double u   = usage < 0 ? 0 : (usage > 100 ? 1 : usage / 100.0);
-        double cx  = s / 2.0;
-        double rx  = s * 0.32;
-        double ry  = s * 0.15;
-        double yt  = ry + 0.6;
-        double yb  = s - ry - 0.6;
-        double t   = s / 16.0 < 1 ? 1 : s / 16.0;   /* espessura do traço */
-        double irx = rx - t, iry = ry - t * 0.75;
-        double lvl = yb - (yb - yt) * u;            /* altura do líquido */
-        const int SS = 4;
-
-        for (int y = 0; y < s; y++)
-            for (int x = 0; x < s; x++) {
-                double ar = 0, ag = 0, ab = 0, aa = 0;
-                for (int sy = 0; sy < SS; sy++)
-                    for (int sx = 0; sx < SS; sx++) {
-                        double X = x + (sx + 0.5) / SS, Y = y + (sy + 0.5) / SS;
-                        if (!in_cyl(X, Y, cx, rx, ry, yt, yb)) continue;
-                        RGBf c; double a;
-                        int inner = in_cyl(X, Y, cx, irx, iry, yt, yb);
-                        int rim = in_ellipse(X, Y, cx, yt, rx, ry) &&
-                                  !in_ellipse(X, Y, cx, yt, irx, iry);
-                        if (!inner || rim) { c = fg; a = 1.0; }
-                        else if (u > 0 && in_ellipse(X, Y, cx, lvl, irx, iry)) { c = top; a = 1.0; }
-                        else if (u > 0 && Y >= lvl) { c = acc; a = 1.0; }
-                        else { c = fg; a = 0.14; }
-                        ar += c.r * a; ag += c.g * a; ab += c.b * a; aa += a;
-                    }
-                if (aa <= 0) continue;
-                double A = aa / (SS * SS);
-                px[y * s + x] = ((DWORD)(A * 255 + 0.5) << 24) |
-                                ((DWORD)(ar / aa * 255 + 0.5) << 16) |
-                                ((DWORD)(ag / aa * 255 + 0.5) << 8) |
-                                (DWORD)(ab / aa * 255 + 0.5);
-            }
+        free(cov);
+        return 1;
     }
 
-    HICON ic = icon_from_argb(s, px);
-    free(px);
-    free(cov);
-    return ic;
+    double u   = v;
+    double cx  = s / 2.0;
+    double rx  = s * 0.32;
+    double ry  = s * 0.15;
+    double yt  = ry + 0.6;
+    double yb  = s - ry - 0.6;
+    double t   = s / 16.0 < 1 ? 1 : s / 16.0;   /* espessura do traço */
+    double irx = rx - t, iry = ry - t * 0.75;
+    double lvl = yb - (yb - yt) * u;            /* altura do líquido */
+    enum { SS = 4 };                            /* supersampling SS x SS */
+    int x0 = (int)floor(cx - rx), x1 = (int)ceil(cx + rx);   /* colunas que o cilindro alcança */
+    if (x0 < 0) x0 = 0;
+    if (x1 > s) x1 = s;
+
+    for (int y = 0; y < s; y++) {
+        /* Cilindro = retângulo [cx-rx, cx+rx] x [yt, yb] + elipses da tampa e do
+         * fundo. Por linha de subamostra, a meia largura de cada elipse. */
+        double Y[SS], oT[SS], oB[SS], iT[SS], iB[SS], lv[SS];
+        int body[SS];
+        for (int sy = 0; sy < SS; sy++) {
+            Y[sy]    = y + (sy + 0.5) / SS;
+            body[sy] = Y[sy] >= yt && Y[sy] <= yb;
+            oT[sy]   = half_width(Y[sy], yt, rx, ry);     /* tampa, borda de fora */
+            oB[sy]   = half_width(Y[sy], yb, rx, ry);     /* fundo, borda de fora */
+            iT[sy]   = half_width(Y[sy], yt, irx, iry);   /* tampa, borda de dentro */
+            iB[sy]   = half_width(Y[sy], yb, irx, iry);   /* fundo, borda de dentro */
+            lv[sy]   = half_width(Y[sy], lvl, irx, iry);  /* superfície do líquido */
+        }
+        for (int x = x0; x < x1; x++) {
+            double ar = 0, ag = 0, ab = 0, aa = 0;
+            for (int sy = 0; sy < SS; sy++)
+                for (int sx = 0; sx < SS; sx++) {
+                    double dx = fabs(x + (sx + 0.5) / SS - cx);
+                    if (!((body[sy] && dx <= rx) || dx <= oT[sy] || dx <= oB[sy])) continue;
+                    RGBf c; double a;
+                    int inner = (body[sy] && dx <= irx) || dx <= iT[sy] || dx <= iB[sy];
+                    int rim = dx <= oT[sy] && !(dx <= iT[sy]);
+                    if (!inner || rim) { c = fg; a = 1.0; }
+                    else if (u > 0 && dx <= lv[sy]) { c = top; a = 1.0; }
+                    else if (u > 0 && Y[sy] >= lvl) { c = acc; a = 1.0; }
+                    else { c = fg; a = 0.14; }
+                    ar += c.r * a; ag += c.g * a; ab += c.b * a; aa += a;
+                }
+            if (aa <= 0) continue;
+            double A = aa / (SS * SS);
+            px[y * s + x] = ((DWORD)(A * 255 + 0.5) << 24) |
+                            ((DWORD)(ar / aa * 255 + 0.5) << 16) |
+                            ((DWORD)(ag / aa * 255 + 0.5) << 8) |
+                            (DWORD)(ab / aa * 255 + 0.5);
+        }
+    }
+    return 1;
 }
 
 /* -------------------------------------------------------------- bandeja */
 
+/* O ícone só é recriado, e o Explorer só é chamado, quando a imagem ou o
+ * tooltip mudam: cada ícone novo custa GDI aqui e um redesenho no Explorer. */
+static struct { int s, pct, light; double v; } g_ikey;   /* o que o ícone atual mostra */
+static DWORD *g_px, *g_pxNew;     /* imagem do ícone atual e a candidata */
+static int    g_pxS;
+
+/* Tamanho do ícone na bandeja. Guardado: só muda com o DPI ou as configurações,
+ * e a 1ª chamada ao USER32 depois de acordar custa ~100 µs. */
+static int g_iconS;   /* 0 = recalcular */
+
+static int icon_size(void)
+{
+    if (!g_iconS) {
+        int s = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem());
+        g_iconS = s < 16 ? 16 : (s > 64 ? 64 : s);
+    }
+    return g_iconS;
+}
+
+/* Atualiza g_icon. Devolve 1 se ele mudou; o anterior vai para *old. */
+static int icon_refresh(HICON *old)
+{
+    int s = icon_size();
+    theme_refresh();
+    double usage = g_ready ? g_st.usage : -1;
+    /* o percentual só aparece com valor; o cilindro vazio vale para "desconhecido" */
+    int pct = g_mode == 1 && usage >= 0;
+    double v = pct ? floor(usage + 0.5) : (usage < 0 ? 0 : (usage > 100 ? 1 : usage / 100.0));
+    if (g_icon && s == g_ikey.s && pct == g_ikey.pct && g_lightBar == g_ikey.light && v == g_ikey.v)
+        return 0;
+
+    if (s != g_pxS) {
+        free(g_px);
+        free(g_pxNew);
+        g_px = malloc((size_t)s * s * sizeof(DWORD));
+        g_pxNew = malloc((size_t)s * s * sizeof(DWORD));
+        g_pxS = g_px && g_pxNew ? s : 0;
+        g_ikey.s = 0;   /* g_px não guarda mais a imagem do ícone atual */
+        if (!g_pxS) return 0;
+    }
+    if (!draw_icon(pct, v, s, g_lightBar, g_pxNew)) return 0;
+    /* o mesmo desenho (variação menor que um subpixel): o ícone atual serve */
+    if (g_icon && s == g_ikey.s && !memcmp(g_pxNew, g_px, (size_t)s * s * sizeof(DWORD))) {
+        g_ikey.pct = pct; g_ikey.light = g_lightBar; g_ikey.v = v;
+        return 0;
+    }
+    HICON ic = icon_from_argb(s, g_pxNew);
+    if (!ic) return 0;
+    DWORD *t = g_px; g_px = g_pxNew; g_pxNew = t;
+    *old = g_icon;
+    g_icon = ic;
+    g_ikey.s = s; g_ikey.pct = pct; g_ikey.light = g_lightBar; g_ikey.v = v;
+    return 1;
+}
+
 static void tray_update(int add)
 {
-    HICON old = g_icon;
-    g_icon = make_icon(g_ready ? g_st.usage : -1);
+    HICON old = NULL;
+    int newIcon = icon_refresh(&old);
+    wchar_t tip[128];
+    wcsncpy_s(tip, 128, g_ready ? g_st.tip : D->notFound, _TRUNCATE);
+    if (!add && !newIcon && !wcscmp(tip, g_nid.szTip)) return;   /* nada mudou */
+    wcscpy_s(g_nid.szTip, 128, tip);
     g_nid.hIcon = g_icon;
-    g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
-    if (g_ready) wcsncpy_s(g_nid.szTip, 128, g_st.tip, _TRUNCATE);
-    else         wcsncpy_s(g_nid.szTip, 128, D->notFound, _TRUNCATE);
+    g_nid.uFlags = NIF_TIP | NIF_SHOWTIP | (add || newIcon ? NIF_ICON : 0) | (add ? NIF_MESSAGE : 0);
     if (add) {
         Shell_NotifyIconW(NIM_ADD, &g_nid);
         g_nid.uVersion = NOTIFYICON_VERSION_4;
@@ -691,6 +799,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SETTINGCHANGE:
     case WM_DPICHANGED:
     case WM_DISPLAYCHANGE:
+        g_iconS = 0;      /* o tamanho do ícone pode ter mudado */
         tray_update(0);   /* tema claro/escuro ou DPI mudou */
         if (IsWindowVisible(g_popup)) InvalidateRect(g_popup, NULL, FALSE);
         return 0;
@@ -770,6 +879,7 @@ int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
 
     g_interval = reg_get(L"UpdateInterval", 1, 1, 10);
     g_mode     = reg_get(L"IconMode", 0, 0, 1);
+    theme_init();
 
     WNDCLASSEXW wc = { sizeof wc };
     wc.lpfnWndProc = main_proc;
@@ -811,6 +921,9 @@ int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
     }
     if (D->shutdown) D->shutdown();
     if (g_icon) DestroyIcon(g_icon);
+    icon_bitmaps_free();
+    if (g_themeEv) CloseHandle(g_themeEv);
+    if (g_themeKey) RegCloseKey(g_themeKey);
     if (mutex) { ReleaseMutex(mutex); CloseHandle(mutex); }
     return 0;
 }
