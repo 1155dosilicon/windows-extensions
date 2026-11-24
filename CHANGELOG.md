@@ -2,7 +2,7 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não publicado]
+## [1.2.0] - 2026-11-23
 
 - Três monitores novos, no mesmo estilo dos atuais:
   - `ram-monitor` (roxo): em uso, disponível, em espera, livre, modificada, confirmada, pools, paginação, e tipo, velocidade e slots dos módulos (SMBIOS).
@@ -36,5 +36,6 @@ Primeira versão pública.
 - Ícone de cilindro ou percentual, tooltip, popup ao vivo, menu com intervalo de 1 a 10 s e início automático.
 - Pacote de instalação (`Instalar.cmd`) por usuário, sem administrador, com entrada em **Configurações → Aplicativos instalados** e desinstalador.
 
+[1.2.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.2.0
 [1.1.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.1.0
 [1.0.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.0.0
