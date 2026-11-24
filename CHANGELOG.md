@@ -13,11 +13,12 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 - Em **Configurações → Personalização → Barra de tarefas → Outros ícones da bandeja do sistema**, cada ícone aparece com o nome do monitor. Antes aparecia a mensagem de falha da inicialização ("nova tentativa em 10 s"), que o Windows guarda do primeiro aparecimento do ícone; o instalador corrige isso também em quem já tinha instalado.
 - Os monitores gastam menos CPU, e fazem o Explorer gastar menos:
   - o ícone da bandeja só é recriado e reenviado quando a imagem muda, e o tooltip só quando o texto muda (cada ícone novo custa ~2 ms de CPU no Explorer);
+  - o cilindro anda de 1 em 1%, como o número do modo percentual (0,1 px no ícone de 16 px), o que corta pela metade os ícones novos;
   - o `net-monitor` lê só os contadores dos adaptadores físicos (antes pedia as estatísticas de todas as interfaces a cada amostra);
   - o `gpu-monitor` faz uma leitura de desempenho do ADL por amostra, onde fazia três;
   - o `cpu-monitor` lê os MSRs de cada núcleo numa ida só (uma troca de afinidade por núcleo, não por registrador).
 
-  Medido num Xeon E3-1270 V2, com atualização a cada 1 s, em ms de CPU por segundo: `gpu-monitor` de 13,0 para 10,5; `cpu-monitor` (com PawnIO) de 2,1 para 1,1; RAM, disco e rede de 1,8–2,6 para 0,45–0,9; Explorer de 18,3 para 15,3.
+  Medido num Xeon E3-1270 V2, com atualização a cada 1 s, em ms de CPU por segundo: `gpu-monitor` de 13,1 para 10,0; `cpu-monitor` (com PawnIO) de 2,1 para 0,95; RAM, disco e rede de 1,8–2,6 para 0,35–0,7; Explorer de 18,6 para 11,5. Somando os cinco e o Explorer, de 40 para 24 ms.
 - O repositório passa a se chamar `windows-extensions` (antes `cpu-gpu-monitor-windows`). Os nomes que as instalações usam (pasta, registro, `.exe`) não mudam.
 
 ## [1.1.0] - 2026-11-17

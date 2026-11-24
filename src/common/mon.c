@@ -389,9 +389,13 @@ static int icon_refresh(HICON *old)
     int s = icon_size();
     theme_refresh();
     double usage = g_ready ? g_st.usage : -1;
-    /* o percentual só aparece com valor; o cilindro vazio vale para "desconhecido" */
+    /* O percentual só aparece com valor; o cilindro vazio vale para "desconhecido".
+     * Os dois andam de 1 em 1%, como o número do modo percentual: no ícone de
+     * 16 px, 1% é 0,1 px de líquido, e o degrau corta pela metade os ícones
+     * novos (cada um custa ~2 ms no Explorer). Popup e tooltip seguem exatos. */
     int pct = g_mode == 1 && usage >= 0;
-    double v = pct ? floor(usage + 0.5) : (usage < 0 ? 0 : (usage > 100 ? 1 : usage / 100.0));
+    double r = floor(usage + 0.5);   /* inteiro mais próximo */
+    double v = pct ? r : (usage < 0 ? 0 : (usage > 100 ? 1 : r / 100.0));
     if (g_icon && s == g_ikey.s && pct == g_ikey.pct && g_lightBar == g_ikey.light && v == g_ikey.v)
         return 0;
 
