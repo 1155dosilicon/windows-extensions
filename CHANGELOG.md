@@ -2,6 +2,12 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.2.1] - 2026-11-25
+
+- Os cinco executáveis agora trazem o próprio ícone de cilindro colorido embutido (16, 20, 24, 32, 48 e 256 px, com contorno cinza visível em temas claros e escuros), gerado em tempo de compilação a partir do mesmo desenhador da bandeja (`src/common/cylinder.h` + `mkicon.c`). Isso elimina o ícone genérico de `.exe` e a inconsistência no Gerenciador de Tarefas e no Explorer.
+- Cada monitor passa a registrar classes de janela próprias (`1155dosilicon.<appId>`) e a carregar o ícone embutido nas janelas.
+- Paleta de cores dos cilindros ajustada para maior contraste em 16×16 px: CPU azul (`#0040FF`), GPU vermelho (`#FF0303`), RAM roxo (`#A900FF`), disco verde (`#00FF05`) e rede amarelo (`#E1F207`).
+
 ## [1.2.0] - 2026-11-23
 
 - Três monitores novos, no mesmo estilo dos atuais:
@@ -36,6 +42,7 @@ Primeira versão pública.
 - Ícone de cilindro ou percentual, tooltip, popup ao vivo, menu com intervalo de 1 a 10 s e início automático.
 - Pacote de instalação (`Instalar.cmd`) por usuário, sem administrador, com entrada em **Configurações → Aplicativos instalados** e desinstalador.
 
+[1.2.1]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.2.1
 [1.2.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.2.0
 [1.1.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.1.0
 [1.0.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.0.0

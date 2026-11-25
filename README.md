@@ -1,12 +1,12 @@
 # Monitores de CPU, GPU, RAM, disco e rede para a bandeja do Windows
 
-Cinco programas pequenos (de 160 a 190 KB cada), em C puro (Win32), que colocam na bandeja da barra de tarefas um cilindro vertical que enche conforme o uso. Os dois primeiros são o equivalente, no Windows, das extensões do GNOME [`cpu-monitor-gnome`](https://github.com/1155dosilicon/cpu-monitor-gnome) e [`gpu-monitor-gnome`](https://github.com/1155dosilicon/gpu-monitor-gnome).
+Cinco programas pequenos (de 190 a 220 KB cada), em C puro (Win32), que colocam na bandeja da barra de tarefas um cilindro vertical que enche conforme o uso. Os dois primeiros são o equivalente, no Windows, das extensões do GNOME [`cpu-monitor-gnome`](https://github.com/1155dosilicon/cpu-monitor-gnome) e [`gpu-monitor-gnome`](https://github.com/1155dosilicon/gpu-monitor-gnome).
 
 - **`cpu-monitor`** (cilindro azul): uso, frequência, temperatura, energia e tensão da CPU, e memória RAM.
 - **`gpu-monitor`** (cilindro vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD e NVIDIA**.
 - **`ram-monitor`** (cilindro roxo): memória em uso, disponível, em espera, livre e modificada, confirmada, pools, paginação, e tipo, velocidade e slots dos módulos.
 - **`disk-monitor`** (cilindro verde): tempo ativo, leitura, gravação e tempo de resposta de cada disco físico, e espaço livre de cada unidade.
-- **`net-monitor`** (cilindro laranja): recebendo, enviando e uso do link de cada adaptador de rede, com velocidade do link e IPv4.
+- **`net-monitor`** (cilindro amarelo): recebendo, enviando e uso do link de cada adaptador de rede, com velocidade do link e IPv4.
 
 Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeon E9173** (Polaris 12 "Lexa") e uma **NVIDIA GeForce GTX 550 Ti** (Fermi), mas funcionam com qualquer CPU e qualquer GPU AMD ou NVIDIA. RAM, disco e rede foram testados na mesma máquina: 4 módulos DDR3 1333, um RAID 0 Intel de HDs e um adaptador Wi-Fi USB TP-Link. Veja [Compatibilidade](#compatibilidade).
 
@@ -204,7 +204,8 @@ O CI do GitHub compila a cada push. Uma tag `vX.Y.Z` publica a versão com o zip
 |---|---|
 | `build.bat` | Compila e monta o pacote |
 | `VERSION` | Versão do pacote |
-| `src/common/mon.c` | Ícone de cilindro, bandeja, tooltip, popup, menu, preferências, `--dump` (compartilhado) |
+| `src/common/mon.c` | Bandeja, tooltip, popup, menu, preferências, `--dump` (compartilhado) |
+| `src/common/cylinder.h`, `mkicon.c`, `app.rc` | Desenho do cilindro e geração dos ícones `.ico` embutidos nos `.exe` durante o build |
 | `src/gpu-monitor/gpu.c` | Detecção da placa (DXGI), uso por motor (D3DKMT), memória (PDH) |
 | `src/gpu-monitor/sensors.h` | Interface dos backends de sensores (um por fabricante) |
 | `src/gpu-monitor/adl.c` | Sensores AMD via AMD Display Library |

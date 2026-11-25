@@ -33,6 +33,9 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 | Arquivo | O que tem |
 |---|---|
 | `src/common/mon.h` | O contrato entre o núcleo e os monitores: `MonDesc`, `MonState`, `Field` |
+| `src/common/cylinder.h` | Desenho do cilindro em ARGB (usado pelo ícone da bandeja em `mon.c` e pelo `mkicon.c`) |
+| `src/common/mkicon.c` | Gerador de build (não vai para o pacote): cria o `.ico` de cilindro colorido embutido em cada `.exe` |
+| `src/common/app.rc` | Recurso Win32 que embute o `.ico` gerado como ícone `1` do executável |
 | `src/common/mon.c` | Ícone (cilindro desenhado em ARGB com supersampling, em degraus de 1%, recriado só quando a imagem muda), bandeja (o Explorer só é chamado quando o ícone ou o tooltip mudam), tooltip, popup (layout por DPI, tema claro/escuro), menu, preferências no registro, autostart, `--dump`, laço de mensagens |
 | `src/cpu-monitor/cpu.c` | `MonDesc` da CPU: topologia, uso por processador lógico (`NtQuerySystemInformation`), PDH (`% Processor Performance`/`Utility`), memória, leitura dos MSRs, autoelevação |
 | `src/cpu-monitor/msr.c` | Carrega o `PawnIOLib.dll`, carrega o `IntelMSR.bin` (precisa estar ao lado do `.exe`), `msr_read()`/`msr_read_n()` fixando a afinidade no processador lógico (`msr_read_n` lê vários MSRs do mesmo processador com uma troca de afinidade só) |
@@ -107,7 +110,7 @@ Não reinvente isso no monitor.
 ### Adicionar um monitor novo
 
 1. Crie `src/<nome>-monitor/` com um `MonDesc` e um `wWinMain` como os existentes.
-2. Acrescente uma linha `cl` no `build.bat` e a cópia do `.exe` para o pacote.
+2. Acrescente o `call :mkres` (com a mesma cor de `DESC.accent`), a linha `cl` (linkando o `.res`) e a cópia do `.exe` no `build.bat`.
 3. Acrescente o nome na lista `$apps` do `install.ps1` e do `uninstall.ps1`. Ela já cobre os arquivos copiados, o autostart e o encerramento dos processos. No `install.ps1`, ponha também o `label` do monitor em `$labels`: é o nome do ícone em Configurações → Barra de tarefas.
 4. Atualize o README (tabela de compatibilidade e "Como é medido").
 
