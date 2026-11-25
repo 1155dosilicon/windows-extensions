@@ -25,23 +25,32 @@ set CFLAGS=/nologo /O2 /GL /Gw /W4 /std:c17 /utf-8 /DUNICODE /D_UNICODE /DNDEBUG
 set LFLAGS=/SUBSYSTEM:WINDOWS /LTCG
 set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib pdh.lib dwmapi.lib
 
-cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\gpu-monitor\nv.c src\common\mon.c /Fe:build\gpu-monitor.exe ^
+rem Gera o icone de cilindro (.ico -> .res) de cada monitor, na mesma cor do DESC
+cl /nologo /O2 /W4 /std:c17 /utf-8 /DNDEBUG /MT /Fobuild\ src\common\mkicon.c /Fe:build\mkicon.exe ^
+   /link ole32.lib windowscodecs.lib || exit /b 1
+call :mkres gpu-monitor  FF0303 || exit /b 1
+call :mkres cpu-monitor  0040FF || exit /b 1
+call :mkres ram-monitor  A900FF || exit /b 1
+call :mkres disk-monitor 00FF05 || exit /b 1
+call :mkres net-monitor  E1F207 || exit /b 1
+
+cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\gpu-monitor\nv.c src\common\mon.c build\gpu-monitor.res /Fe:build\gpu-monitor.exe ^
    /link %LFLAGS% %LIBS% dxgi.lib dxguid.lib || exit /b 1
 
-cl %CFLAGS% src\cpu-monitor\cpu.c src\cpu-monitor\msr.c src\common\mon.c /Fe:build\cpu-monitor.exe ^
+cl %CFLAGS% src\cpu-monitor\cpu.c src\cpu-monitor\msr.c src\common\mon.c build\cpu-monitor.res /Fe:build\cpu-monitor.exe ^
    /link %LFLAGS% %LIBS% powrprof.lib || exit /b 1
 
-cl %CFLAGS% src\ram-monitor\ram.c src\common\mon.c /Fe:build\ram-monitor.exe ^
+cl %CFLAGS% src\ram-monitor\ram.c src\common\mon.c build\ram-monitor.res /Fe:build\ram-monitor.exe ^
    /link %LFLAGS% %LIBS% || exit /b 1
 
-cl %CFLAGS% src\disk-monitor\disk.c src\common\mon.c /Fe:build\disk-monitor.exe ^
+cl %CFLAGS% src\disk-monitor\disk.c src\common\mon.c build\disk-monitor.res /Fe:build\disk-monitor.exe ^
    /link %LFLAGS% %LIBS% || exit /b 1
 
-cl %CFLAGS% src\net-monitor\net.c src\common\mon.c /Fe:build\net-monitor.exe ^
+cl %CFLAGS% src\net-monitor\net.c src\common\mon.c build\net-monitor.res /Fe:build\net-monitor.exe ^
    /link %LFLAGS% %LIBS% iphlpapi.lib || exit /b 1
 
 copy /y third_party\IntelMSR\IntelMSR.bin build\ >nul
-del build\*.obj 2>nul
+del build\*.obj build\*.res build\*.ico build\mkicon.exe 2>nul
 
 rem ---- pacote
 if exist "%PKG%" rmdir /s /q "%PKG%"
@@ -60,3 +69,9 @@ powershell -NoProfile -Command "Compress-Archive -Path '%PKG%' -DestinationPath 
 echo.
 echo OK: %PKG%\   (rode Instalar.cmd)
 echo     %PKG%.zip
+exit /b 0
+
+:mkres
+build\mkicon.exe "build\%~1.ico" %~2 || exit /b 1
+rc /nologo /i build /dICON_FILE=\"%~1.ico\" /fo "build\%~1.res" src\common\app.rc || exit /b 1
+exit /b 0

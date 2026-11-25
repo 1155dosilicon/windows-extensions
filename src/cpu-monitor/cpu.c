@@ -393,7 +393,7 @@ static void cpu_dump(void (*out)(const wchar_t *))
 }
 
 static const MonDesc DESC = {
-    L"cpu-monitor", L"CPU", RGB(0, 120, 215),
+    L"cpu-monitor", L"CPU", RGB(0, 64, 255),
     L"CPU: falha ao ler os tempos do kernel \x2014 nova tentativa em 10 s",
     cpu_init, cpu_sample, cpu_shutdown, cpu_dump,
 };

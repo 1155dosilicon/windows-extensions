@@ -337,7 +337,7 @@ static void disk_dump(void (*out)(const wchar_t *))
 }
 
 static const MonDesc DESC = {
-    L"disk-monitor", L"Disco", RGB(77, 166, 12),
+    L"disk-monitor", L"Disco", RGB(0, 255, 5),
     L"Nenhum disco encontrado \x2014 nova tentativa em 10 s",
     disk_init, disk_sample, disk_shutdown, disk_dump,
 };

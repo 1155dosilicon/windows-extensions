@@ -1,6 +1,7 @@
 /* Núcleo compartilhado: ícone de cilindro na bandeja, tooltip, popup de
  * detalhes, menu de opções e preferências (registro HKCU). */
 #include "mon.h"
+#include "cylinder.h"
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -172,30 +173,6 @@ static void theme_refresh(void)
 
 /* ------------------------------------------------------------ o ícone */
 
-typedef struct { double r, g, b; } RGBf;
-
-static RGBf rgbf(COLORREF c)
-{
-    RGBf o = { GetRValue(c) / 255.0, GetGValue(c) / 255.0, GetBValue(c) / 255.0 };
-    return o;
-}
-
-static RGBf mix(RGBf a, RGBf b, double t)
-{
-    RGBf o = { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t };
-    return o;
-}
-
-/* Meia largura, na altura y, da elipse de centro (cx, cy) e raios rx, ry: o
- * ponto (x, y) está dentro dela se |x - cx| <= meia largura. Negativa se a
- * linha não corta a elipse. */
-static double half_width(double y, double cy, double rx, double ry)
-{
-    if (rx <= 0 || ry <= 0) return -1;
-    double dy = (y - cy) / ry, k = 1.0 - dy * dy;
-    return k < 0 ? -1 : rx * sqrt(k);
-}
-
 /* O bitmap de cor e a máscara são criados uma vez por tamanho e reaproveitados:
  * o CreateIconIndirect copia os bitmaps, e criar um DIB custa ~250 µs. */
 static HBITMAP g_bmColor, g_bmMask;
@@ -282,83 +259,32 @@ static void text_coverage(int s, const wchar_t *txt, double *cov)
  * pct = 0: o cilindro cheio até a fração v (0..1). Devolve 0 se faltou memória. */
 static int draw_icon(int pct, double v, int s, int light, DWORD *px)
 {
-    RGBf fg  = light ? rgbf(RGB(32, 32, 32)) : rgbf(RGB(240, 240, 240));
-    RGBf acc = rgbf(D->accent);
-    RGBf top = mix(acc, rgbf(RGB(255, 255, 255)), 0.35);
-    memset(px, 0, (size_t)s * s * sizeof *px);
-
-    if (pct) {
-        /* modo percentual: número + barrinha da cor do monitor embaixo */
-        double *cov = calloc((size_t)s * s, sizeof(double));
-        if (!cov) return 0;
-        wchar_t t[8];
-        _snwprintf_s(t, 8, _TRUNCATE, L"%d", (int)v);
-        text_coverage(s, t, cov);
-        int bar = s / 8 < 2 ? 2 : s / 8;
-        for (int y = 0; y < s; y++)
-            for (int x = 0; x < s; x++) {
-                double a = cov[y * s + x];
-                RGBf c = fg;
-                if (y >= s - bar && x >= s / 8 && x < s - s / 8) { a = 1.0; c = acc; }
-                BYTE A = (BYTE)(a * 255 + 0.5);
-                px[y * s + x] = ((DWORD)A << 24) | ((DWORD)(c.r * 255) << 16) |
-                                ((DWORD)(c.g * 255) << 8) | (DWORD)(c.b * 255);
-            }
-        free(cov);
+    COLORREF fgCol = light ? RGB(32, 32, 32) : RGB(240, 240, 240);
+    if (!pct) {
+        draw_cylinder(s, v, fgCol, D->accent, px);
         return 1;
     }
 
-    double u   = v;
-    double cx  = s / 2.0;
-    double rx  = s * 0.32;
-    double ry  = s * 0.15;
-    double yt  = ry + 0.6;
-    double yb  = s - ry - 0.6;
-    double t   = s / 16.0 < 1 ? 1 : s / 16.0;   /* espessura do traço */
-    double irx = rx - t, iry = ry - t * 0.75;
-    double lvl = yb - (yb - yt) * u;            /* altura do líquido */
-    enum { SS = 4 };                            /* supersampling SS x SS */
-    int x0 = (int)floor(cx - rx), x1 = (int)ceil(cx + rx);   /* colunas que o cilindro alcança */
-    if (x0 < 0) x0 = 0;
-    if (x1 > s) x1 = s;
-
-    for (int y = 0; y < s; y++) {
-        /* Cilindro = retângulo [cx-rx, cx+rx] x [yt, yb] + elipses da tampa e do
-         * fundo. Por linha de subamostra, a meia largura de cada elipse. */
-        double Y[SS], oT[SS], oB[SS], iT[SS], iB[SS], lv[SS];
-        int body[SS];
-        for (int sy = 0; sy < SS; sy++) {
-            Y[sy]    = y + (sy + 0.5) / SS;
-            body[sy] = Y[sy] >= yt && Y[sy] <= yb;
-            oT[sy]   = half_width(Y[sy], yt, rx, ry);     /* tampa, borda de fora */
-            oB[sy]   = half_width(Y[sy], yb, rx, ry);     /* fundo, borda de fora */
-            iT[sy]   = half_width(Y[sy], yt, irx, iry);   /* tampa, borda de dentro */
-            iB[sy]   = half_width(Y[sy], yb, irx, iry);   /* fundo, borda de dentro */
-            lv[sy]   = half_width(Y[sy], lvl, irx, iry);  /* superfície do líquido */
+    /* modo percentual: número + barrinha da cor do monitor embaixo */
+    RGBf fg  = rgbf(fgCol);
+    RGBf acc = rgbf(D->accent);
+    memset(px, 0, (size_t)s * s * sizeof *px);
+    double *cov = calloc((size_t)s * s, sizeof(double));
+    if (!cov) return 0;
+    wchar_t t[8];
+    _snwprintf_s(t, 8, _TRUNCATE, L"%d", (int)v);
+    text_coverage(s, t, cov);
+    int bar = s / 8 < 2 ? 2 : s / 8;
+    for (int y = 0; y < s; y++)
+        for (int x = 0; x < s; x++) {
+            double a = cov[y * s + x];
+            RGBf c = fg;
+            if (y >= s - bar && x >= s / 8 && x < s - s / 8) { a = 1.0; c = acc; }
+            BYTE A = (BYTE)(a * 255 + 0.5);
+            px[y * s + x] = ((DWORD)A << 24) | ((DWORD)(c.r * 255) << 16) |
+                            ((DWORD)(c.g * 255) << 8) | (DWORD)(c.b * 255);
         }
-        for (int x = x0; x < x1; x++) {
-            double ar = 0, ag = 0, ab = 0, aa = 0;
-            for (int sy = 0; sy < SS; sy++)
-                for (int sx = 0; sx < SS; sx++) {
-                    double dx = fabs(x + (sx + 0.5) / SS - cx);
-                    if (!((body[sy] && dx <= rx) || dx <= oT[sy] || dx <= oB[sy])) continue;
-                    RGBf c; double a;
-                    int inner = (body[sy] && dx <= irx) || dx <= iT[sy] || dx <= iB[sy];
-                    int rim = dx <= oT[sy] && !(dx <= iT[sy]);
-                    if (!inner || rim) { c = fg; a = 1.0; }
-                    else if (u > 0 && dx <= lv[sy]) { c = top; a = 1.0; }
-                    else if (u > 0 && Y[sy] >= lvl) { c = acc; a = 1.0; }
-                    else { c = fg; a = 0.14; }
-                    ar += c.r * a; ag += c.g * a; ab += c.b * a; aa += a;
-                }
-            if (aa <= 0) continue;
-            double A = aa / (SS * SS);
-            px[y * s + x] = ((DWORD)(A * 255 + 0.5) << 24) |
-                            ((DWORD)(ar / aa * 255 + 0.5) << 16) |
-                            ((DWORD)(ag / aa * 255 + 0.5) << 8) |
-                            (DWORD)(ab / aa * 255 + 0.5);
-        }
-    }
+    free(cov);
     return 1;
 }
 
@@ -896,17 +822,29 @@ int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
     g_mode     = reg_get(L"IconMode", 0, 0, 1);
     theme_init();
 
+    wchar_t wcls[96], pcls[96];
+    _snwprintf_s(wcls, 96, _TRUNCATE, L"1155dosilicon.%s", d->appId);
+    _snwprintf_s(pcls, 96, _TRUNCATE, L"1155dosilicon.%s.popup", d->appId);
+    HICON appBig = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                     GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
+    HICON appSm  = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                     GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+
     WNDCLASSEXW wc = { sizeof wc };
     wc.lpfnWndProc = main_proc;
     wc.hInstance = hi;
-    wc.lpszClassName = L"1155dosilicon.mon";
+    wc.hIcon = appBig;
+    wc.hIconSm = appSm;
+    wc.lpszClassName = wcls;
     RegisterClassExW(&wc);
 
     WNDCLASSEXW pc = { sizeof pc };
     pc.lpfnWndProc = popup_proc;
     pc.hInstance = hi;
+    pc.hIcon = appBig;
+    pc.hIconSm = appSm;
     pc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    pc.lpszClassName = L"1155dosilicon.popup";
+    pc.lpszClassName = pcls;
     pc.style = CS_DROPSHADOW;
     RegisterClassExW(&pc);
 
