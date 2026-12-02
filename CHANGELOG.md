@@ -2,6 +2,15 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.3.0] - 2026-12-01
+
+- Novo modo padrão **Faixa na barra** (`[símbolo] XX%`), exibido diretamente na barra de tarefas com fundo transparente, destaque suave ao passar o mouse e fonte monoespaçada (`Consolas`) de largura fixa para não tremer conforme o valor muda:
+  - cada monitor tem um símbolo vetorial próprio desenhado em código com supersampling 4×4 e contraste ajustado para temas claro e escuro: **CPU** (chip quadrado azul), **GPU** (chip horizontal vermelho), **RAM** (pente de memória roxo), **Disco** (cilindro alongado verde) e **Rede** (setas `↑↓` amarelas);
+  - os cinco monitores coordenam o alinhamento entre si (mesmo com o `cpu-monitor` elevado) e somem automaticamente em jogos ou vídeos em tela cheia e quando a barra está recolhida;
+  - no modo faixa o ícone da bandeja é removido, evitando chamadas ao `explorer.exe` a cada segundo;
+  - nova opção **Posição na barra** no clique direito (**Direita — junto à bandeja**, padrão, ou **Esquerda**), compartilhada entre os cinco monitores (`HKCU\Software\1155dosilicon\StripSide`).
+- Os modos anteriores (**Cilindro** e **Percentual** na bandeja) continuam disponíveis no submenu **Exibição** do clique direito.
+
 ## [1.2.1] - 2026-11-25
 
 - Os cinco executáveis agora trazem o próprio ícone de cilindro colorido embutido (16, 20, 24, 32, 48 e 256 px, com contorno cinza visível em temas claros e escuros), gerado em tempo de compilação a partir do mesmo desenhador da bandeja (`src/common/cylinder.h` + `mkicon.c`). Isso elimina o ícone genérico de `.exe` e a inconsistência no Gerenciador de Tarefas e no Explorer.
@@ -42,6 +51,7 @@ Primeira versão pública.
 - Ícone de cilindro ou percentual, tooltip, popup ao vivo, menu com intervalo de 1 a 10 s e início automático.
 - Pacote de instalação (`Instalar.cmd`) por usuário, sem administrador, com entrada em **Configurações → Aplicativos instalados** e desinstalador.
 
+[1.3.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.3.0
 [1.2.1]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.2.1
 [1.2.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.2.0
 [1.1.0]: https://github.com/1155dosilicon/windows-extensions/releases/tag/v1.1.0
