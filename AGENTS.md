@@ -32,11 +32,12 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 
 | Arquivo | O que tem |
 |---|---|
-| `src/common/mon.h` | O contrato entre o núcleo e os monitores: `MonDesc`, `MonState`, `Field` |
-| `src/common/cylinder.h` | Desenho do cilindro em ARGB (usado pelo ícone da bandeja em `mon.c` e pelo `mkicon.c`) |
+| `src/common/mon.h` | O contrato entre o núcleo e os monitores: `MonDesc`, `MonState`, `Field`, `MonIcon` |
+| `src/common/symbol.h` | Desenho vetorial (supersampling 4×4) dos símbolos de CPU, GPU, RAM, disco e rede para a faixa da barra de tarefas |
+| `src/common/cylinder.h` | Desenho do cilindro em ARGB (usado pelo modo cilindro em `mon.c` e pelo `mkicon.c`) |
 | `src/common/mkicon.c` | Gerador de build (não vai para o pacote): cria o `.ico` de cilindro colorido embutido em cada `.exe` |
 | `src/common/app.rc` | Recurso Win32 que embute o `.ico` gerado como ícone `1` do executável |
-| `src/common/mon.c` | Ícone (cilindro desenhado em ARGB com supersampling, em degraus de 1%, recriado só quando a imagem muda), bandeja (o Explorer só é chamado quando o ícone ou o tooltip mudam), tooltip, popup (layout por DPI, tema claro/escuro), menu, preferências no registro, autostart, `--dump`, laço de mensagens |
+| `src/common/mon.c` | Faixa na barra de tarefas (`UpdateLayeredWindow` com símbolo vetorial + `%` em Consolas, alinhamento coordenado entre os 5 monitores, ocultação em tela cheia), modo bandeja (cilindro/percentual), tooltip, popup (layout por DPI, tema claro/escuro), menu, preferências no registro, autostart, `--dump`, laço de mensagens |
 | `src/cpu-monitor/cpu.c` | `MonDesc` da CPU: topologia, uso por processador lógico (`NtQuerySystemInformation`), PDH (`% Processor Performance`/`Utility`), memória, leitura dos MSRs, autoelevação |
 | `src/cpu-monitor/msr.c` | Carrega o `PawnIOLib.dll`, carrega o `IntelMSR.bin` (precisa estar ao lado do `.exe`), `msr_read()`/`msr_read_n()` fixando a afinidade no processador lógico (`msr_read_n` lê vários MSRs do mesmo processador com uma troca de afinidade só) |
 | `src/gpu-monitor/gpu.c` | `MonDesc` da GPU: acha a placa (DXGI, primeira com backend em `BACKENDS[]`), uso por motor (`D3DKMTQueryStatistics`), VRAM (PDH filtrado por LUID), redetecção depois de reinstalar o driver. Os sensores passam pelo `GpuSensors` do fabricante. |

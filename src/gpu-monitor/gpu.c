@@ -360,7 +360,7 @@ static void gpu_dump(void (*out)(const wchar_t *))
 }
 
 static const MonDesc DESC = {
-    L"gpu-monitor", L"GPU", RGB(255, 3, 3),
+    L"gpu-monitor", L"GPU", RGB(255, 3, 3), MON_ICON_GPU,
     L"Nenhuma GPU AMD ou NVIDIA encontrada \x2014 nova tentativa em 10 s",
     gpu_init, gpu_sample, gpu_shutdown, gpu_dump,
 };

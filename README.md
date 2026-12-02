@@ -12,9 +12,9 @@ Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeo
 
 | Ação | O que acontece |
 |---|---|
-| Passar o mouse | Tooltip com o resumo: uso e temperatura (CPU, GPU), memória (RAM), leitura e gravação (disco), recebendo e enviando (rede) |
+| Passar o mouse | Destaque suave na faixa da barra (ou tooltip com o resumo nos modos de bandeja) |
 | Clique | Popup com todos os detalhes, atualizado ao vivo |
-| Clique direito | Menu: intervalo de atualização, modo do ícone (cilindro ou número), iniciar com o Windows, Gerenciador de Tarefas, sair |
+| Clique direito | Menu: intervalo de atualização, modo de exibição (faixa na barra com símbolo + %, cilindro ou percentual na bandeja), posição na barra (esquerda ou direita), iniciar com o Windows, Gerenciador de Tarefas, sair |
 
 ```
 GPU                                   CPU
@@ -95,7 +95,8 @@ Ficam no menu do clique direito e são salvas em `HKCU\Software\1155dosilicon\<a
 | Opção | Valor no registro | Padrão | Descrição |
 |---|---|---|---|
 | Atualização | `UpdateInterval` | `1` | Duração de cada intervalo medido (1, 2, 3, 5 ou 10 s) |
-| Ícone | `IconMode` | `0` | `0` = cilindro, `1` = percentual |
+| Exibição | `IconMode` | `2` | `0` = cilindro (bandeja), `1` = percentual (bandeja), `2` = faixa na barra (`[símbolo] XX%`) |
+| Posição na barra | `HKCU\Software\1155dosilicon\StripSide` | `1` | Compartilhada entre os cinco monitores: `0` = esquerda, `1` = direita (junto à bandeja) |
 | Iniciar com o Windows | `HKCU\…\Run\1155dosilicon.<app>` | ligado | |
 
 ## Compatibilidade
@@ -204,7 +205,8 @@ O CI do GitHub compila a cada push. Uma tag `vX.Y.Z` publica a versão com o zip
 |---|---|
 | `build.bat` | Compila e monta o pacote |
 | `VERSION` | Versão do pacote |
-| `src/common/mon.c` | Bandeja, tooltip, popup, menu, preferências, `--dump` (compartilhado) |
+| `src/common/mon.c` | Faixa na barra de tarefas, bandeja, tooltip, popup, menu, preferências, `--dump` (compartilhado) |
+| `src/common/symbol.h` | Desenho vetorial (supersampling 4×4) dos símbolos de CPU, GPU, RAM, disco e rede na faixa da barra |
 | `src/common/cylinder.h`, `mkicon.c`, `app.rc` | Desenho do cilindro e geração dos ícones `.ico` embutidos nos `.exe` durante o build |
 | `src/gpu-monitor/gpu.c` | Detecção da placa (DXGI), uso por motor (D3DKMT), memória (PDH) |
 | `src/gpu-monitor/sensors.h` | Interface dos backends de sensores (um por fabricante) |

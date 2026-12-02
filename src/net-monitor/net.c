@@ -313,7 +313,7 @@ static void net_dump(void (*out)(const wchar_t *))
 }
 
 static const MonDesc DESC = {
-    L"net-monitor", L"Rede", RGB(225, 242, 7),
+    L"net-monitor", L"Rede", RGB(225, 242, 7), MON_ICON_NET,
     L"Rede: falha ao ler as interfaces \x2014 nova tentativa em 10 s",
     net_init, net_sample, net_shutdown, net_dump,
 };

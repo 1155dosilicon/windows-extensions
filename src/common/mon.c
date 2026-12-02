@@ -1,16 +1,19 @@
-/* Núcleo compartilhado: ícone de cilindro na bandeja, tooltip, popup de
- * detalhes, menu de opções e preferências (registro HKCU). */
+/* Núcleo compartilhado: faixa na barra de tarefas, ícone na bandeja, tooltip,
+ * popup de detalhes, menu de opções e preferências (registro HKCU). */
 #include "mon.h"
 #include "cylinder.h"
+#include "symbol.h"
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 #include <math.h>
 
 #define WM_TRAY        (WM_APP + 1)
+#define WM_STRIP_SYNC  (WM_APP + 2)
 #define TIMER_SAMPLE   1
 #define TIMER_RETRY    2
 #define RETRY_MS       10000
@@ -21,6 +24,9 @@
 #define CMD_EXIT       103
 #define CMD_MODE_CYL   110
 #define CMD_MODE_PCT   111
+#define CMD_MODE_STRIP 112
+#define CMD_SIDE_LEFT  120
+#define CMD_SIDE_RIGHT 121
 #define CMD_IVAL_BASE  200   /* 200 + segundos */
 
 /* ------------------------------------------------------------------ util */
@@ -62,9 +68,12 @@ void fmt_field(wchar_t *out, size_t cap, const Field *f, const wchar_t *fmt)
 
 static const MonDesc *D;
 static HINSTANCE      g_hi;
-static HWND           g_wnd, g_popup;
+static HWND           g_wnd, g_popup, g_strip;
 static UINT           g_msgTaskbarCreated;
+static UINT           g_msgStripSync;
+static HWINEVENTHOOK  g_fgHook;
 static NOTIFYICONDATAW g_nid;
+static int            g_trayAdded;
 static HICON          g_icon;
 static int            g_ready;
 static int            g_tried;          /* init() já rodou ao menos uma vez */
@@ -72,8 +81,9 @@ static LARGE_INTEGER  g_qpf, g_last;
 static MonState       g_st;
 static DWORD          g_popupClosedAt;
 
-static DWORD g_interval = 1;   /* s, 1..10 */
-static DWORD g_mode     = 0;   /* 0 = cilindro, 1 = percentual */
+static DWORD g_interval  = 1;  /* s, 1..10 */
+static DWORD g_mode      = 2;  /* 0 = cilindro, 1 = percentual, 2 = faixa na barra */
+static DWORD g_stripSide = 1;  /* 0 = esquerda, 1 = direita (junto à bandeja) */
 
 /* ------------------------------------------------------- preferências */
 
@@ -95,6 +105,22 @@ static void reg_put(const wchar_t *name, DWORD v)
 {
     wchar_t k[128]; reg_key(k, 128);
     RegSetKeyValueW(HKEY_CURRENT_USER, k, name, REG_DWORD, &v, sizeof v);
+}
+
+#define SHARED_KEY L"Software\\1155dosilicon"
+#define ADV_KEY    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+
+static DWORD shared_reg_get(const wchar_t *name, DWORD def, DWORD lo, DWORD hi)
+{
+    DWORD v, sz = sizeof v;
+    if (RegGetValueW(HKEY_CURRENT_USER, SHARED_KEY, name, RRF_RT_REG_DWORD, NULL, &v, &sz) != ERROR_SUCCESS)
+        return def;
+    return (v < lo || v > hi) ? def : v;
+}
+
+static void shared_reg_put(const wchar_t *name, DWORD v)
+{
+    RegSetKeyValueW(HKEY_CURRENT_USER, SHARED_KEY, name, REG_DWORD, &v, sizeof v);
 }
 
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -349,8 +375,25 @@ static int icon_refresh(HICON *old)
     return 1;
 }
 
+static void strip_update(int forcePos);
+static void strip_hide(void);
+static void strip_notify_peers(void);
+static void strip_free(void);
+
 static void tray_update(int add)
 {
+    if (g_mode == 2) {
+        if (g_trayAdded) {
+            Shell_NotifyIconW(NIM_DELETE, &g_nid);
+            g_trayAdded = 0;
+        }
+        strip_update(add);
+        return;
+    }
+
+    strip_hide();
+    if (!g_trayAdded) add = 1;
+
     HICON old = NULL;
     int newIcon = icon_refresh(&old);
     /* o aviso de falha só depois que o init() falhou de fato */
@@ -367,6 +410,7 @@ static void tray_update(int add)
         Shell_NotifyIconW(NIM_ADD, &g_nid);
         g_nid.uVersion = NOTIFYICON_VERSION_4;
         Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+        g_trayAdded = 1;
         newIcon = 0;   /* o ícone foi junto */
     }
     if (newIcon || wcscmp(tip, g_nid.szTip)) {   /* senão nada mudou: o Explorer nem é chamado */
@@ -523,7 +567,7 @@ static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
 
     /* rodapé */
     SelectObject(dc, fsmall);
-    const wchar_t *foot = L"Clique direito no ícone: opções";
+    const wchar_t *foot = L"Clique direito: opções";
     GetTextExtentPoint32W(dc, foot, (int)wcslen(foot), &sz);
     y += SC(4);
     if (paint) { SetTextColor(dc, pal.dim); TextOutW(dc, pad, y, foot, (int)wcslen(foot)); }
@@ -566,11 +610,15 @@ static void popup_place(int keepPos)
         return;
     }
 
-    NOTIFYICONIDENTIFIER id = { sizeof id };
-    id.hWnd = g_wnd; id.uID = 1;
     RECT ir;
     POINT cp; GetCursorPos(&cp);
-    if (FAILED(Shell_NotifyIconGetRect(&id, &ir))) SetRect(&ir, cp.x, cp.y, cp.x, cp.y);
+    if (g_mode == 2 && g_strip && IsWindowVisible(g_strip)) {
+        GetWindowRect(g_strip, &ir);
+    } else {
+        NOTIFYICONIDENTIFIER id = { sizeof id };
+        id.hWnd = g_wnd; id.uID = 1;
+        if (FAILED(Shell_NotifyIconGetRect(&id, &ir))) SetRect(&ir, cp.x, cp.y, cp.x, cp.y);
+    }
 
     HMONITOR mon = MonitorFromRect(&ir, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(mon, &mi);
@@ -672,9 +720,10 @@ static void try_init(void)
 
 static void show_menu(int x, int y)
 {
-    HMENU m = CreatePopupMenu();
+    HMENU m  = CreatePopupMenu();
     HMENU mi = CreatePopupMenu();
     HMENU mm = CreatePopupMenu();
+    HMENU ms = CreatePopupMenu();
     static const DWORD ivals[] = { 1, 2, 3, 5, 10 };
     for (int i = 0; i < 5; i++) {
         wchar_t t[16];
@@ -682,14 +731,19 @@ static void show_menu(int x, int y)
         AppendMenuW(mi, MF_STRING | (g_interval == ivals[i] ? MF_CHECKED : 0),
                     CMD_IVAL_BASE + ivals[i], t);
     }
-    AppendMenuW(mm, MF_STRING | (g_mode == 0 ? MF_CHECKED : 0), CMD_MODE_CYL, L"Cilindro");
-    AppendMenuW(mm, MF_STRING | (g_mode == 1 ? MF_CHECKED : 0), CMD_MODE_PCT, L"Percentual");
+    AppendMenuW(mm, MF_STRING | (g_mode == 2 ? MF_CHECKED : 0), CMD_MODE_STRIP, L"Faixa na barra");
+    AppendMenuW(mm, MF_STRING | (g_mode == 0 ? MF_CHECKED : 0), CMD_MODE_CYL,   L"Cilindro (bandeja)");
+    AppendMenuW(mm, MF_STRING | (g_mode == 1 ? MF_CHECKED : 0), CMD_MODE_PCT,   L"Percentual (bandeja)");
+
+    AppendMenuW(ms, MF_STRING | (g_stripSide == 0 ? MF_CHECKED : 0), CMD_SIDE_LEFT,  L"Esquerda");
+    AppendMenuW(ms, MF_STRING | (g_stripSide == 1 ? MF_CHECKED : 0), CMD_SIDE_RIGHT, L"Direita (junto à bandeja)");
 
     AppendMenuW(m, MF_STRING, CMD_DETAILS, L"Detalhes");
     AppendMenuW(m, MF_STRING, CMD_TASKMGR, L"Gerenciador de Tarefas");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)mi, L"Atualização");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)mm, L"Ícone");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)mm, L"Exibição");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)ms, L"Posição na barra");
     AppendMenuW(m, MF_STRING | (autostart_get() ? MF_CHECKED : 0), CMD_AUTOSTART, L"Iniciar com o Windows");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, CMD_EXIT, L"Sair");
@@ -704,15 +758,431 @@ static void show_menu(int x, int y)
     else if (cmd == CMD_TASKMGR) ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL);
     else if (cmd == CMD_AUTOSTART) autostart_set(!autostart_get());
     else if (cmd == CMD_EXIT) DestroyWindow(g_wnd);
-    else if (cmd == CMD_MODE_CYL || cmd == CMD_MODE_PCT) {
+    else if (cmd == CMD_MODE_CYL || cmd == CMD_MODE_PCT || cmd == CMD_MODE_STRIP) {
         g_mode = cmd - CMD_MODE_CYL;
         reg_put(L"IconMode", g_mode);
         tray_update(0);
+    } else if (cmd == CMD_SIDE_LEFT || cmd == CMD_SIDE_RIGHT) {
+        g_stripSide = cmd - CMD_SIDE_LEFT;
+        shared_reg_put(L"StripSide", g_stripSide);
+        if (g_mode == 2) strip_update(1);
+        strip_notify_peers();
     } else if (cmd > CMD_IVAL_BASE && cmd <= CMD_IVAL_BASE + 10) {
         g_interval = cmd - CMD_IVAL_BASE;
         reg_put(L"UpdateInterval", g_interval);
         if (g_ready) SetTimer(g_wnd, TIMER_SAMPLE, g_interval * 1000, NULL);
     }
+}
+
+/* ------------------------------------------------- faixa na barra de tarefas */
+
+static const wchar_t * const STRIP_ORDER[] = {
+    L"cpu-monitor", L"gpu-monitor", L"ram-monitor", L"disk-monitor", L"net-monitor"
+};
+#define STRIP_COUNT ((int)(sizeof STRIP_ORDER / sizeof STRIP_ORDER[0]))
+
+static HDC      g_sdc, g_tdc;
+static HBITMAP  g_sbm, g_tbm;
+static HGDIOBJ  g_sbmOrig, g_tbmOrig;
+static void    *g_sbits, *g_tbits;
+static int      g_sW, g_sH, g_tW, g_tH;
+static HFONT    g_sfont;
+static UINT     g_sfontDpi;
+static int      g_sTextW;
+static int      g_stripHover;
+static int      g_stripCurX, g_stripCurY, g_stripCurW, g_stripCurH;
+static int      g_syncPending;
+static struct { int w, h, light, hover, val; UINT dpi; } g_skey;
+
+static int strip_my_index(void)
+{
+    for (int i = 0; i < STRIP_COUNT; i++)
+        if (wcscmp(D->appId, STRIP_ORDER[i]) == 0) return i;
+    return STRIP_COUNT;
+}
+
+static void strip_peer_class(const wchar_t *appId, wchar_t *out, size_t cap)
+{
+    _snwprintf_s(out, cap, _TRUNCATE, L"1155dosilicon.%s.strip", appId);
+}
+
+static void strip_notify_peers(void)
+{
+    if (!g_msgStripSync) return;
+    for (int i = 0; i < STRIP_COUNT; i++) {
+        if (wcscmp(D->appId, STRIP_ORDER[i]) == 0) continue;
+        wchar_t cls[96];
+        strip_peer_class(STRIP_ORDER[i], cls, 96);
+        HWND hw = FindWindowW(cls, NULL);
+        if (hw) PostMessageW(hw, g_msgStripSync, 0, 0);
+    }
+}
+
+static void strip_free(void)
+{
+    if (g_sdc && g_sbmOrig) { SelectObject(g_sdc, g_sbmOrig); g_sbmOrig = NULL; }
+    if (g_sbm)   { DeleteObject(g_sbm);   g_sbm = NULL;   g_sbits = NULL; }
+    if (g_sdc)   { DeleteDC(g_sdc);       g_sdc = NULL; }
+    if (g_tdc && g_tbmOrig) { SelectObject(g_tdc, g_tbmOrig); g_tbmOrig = NULL; }
+    if (g_tbm)   { DeleteObject(g_tbm);   g_tbm = NULL;   g_tbits = NULL; }
+    if (g_tdc)   { DeleteDC(g_tdc);       g_tdc = NULL; }
+    if (g_sfont) { DeleteObject(g_sfont); g_sfont = NULL; g_sfontDpi = 0; }
+    g_sW = g_sH = g_tW = g_tH = 0;
+    memset(&g_skey, 0, sizeof g_skey);
+}
+
+static void strip_hide(void)
+{
+    if (!g_strip || !IsWindowVisible(g_strip)) return;
+    g_stripHover = 0;
+    ShowWindow(g_strip, SW_HIDE);
+    strip_notify_peers();
+}
+
+static int strip_ensure_font(UINT dpi)
+{
+    if (g_sfont && g_sfontDpi == dpi) return 1;
+    if (g_sfont) { DeleteObject(g_sfont); g_sfont = NULL; }
+    g_sfont = CreateFontW(-MulDiv(10, (int)dpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+                          DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                          ANTIALIASED_QUALITY, FIXED_PITCH, L"Consolas");
+    if (!g_sfont) return 0;
+    g_sfontDpi = dpi;
+    HDC dc = GetDC(NULL);
+    HGDIOBJ of = SelectObject(dc, g_sfont);
+    SIZE sz = { 0, 0 };
+    GetTextExtentPoint32W(dc, L"100%", 4, &sz);
+    SelectObject(dc, of);
+    ReleaseDC(NULL, dc);
+    g_sTextW = sz.cx + SC(2);
+    return 1;
+}
+
+static int strip_ensure_dib(HDC *dc, HBITMAP *bm, HGDIOBJ *orig, void **bits, int *cw, int *ch, int w, int h)
+{
+    if (*bm && *cw == w && *ch == h) return 1;
+    if (*dc && *orig) { SelectObject(*dc, *orig); *orig = NULL; }
+    if (*bm) { DeleteObject(*bm); *bm = NULL; *bits = NULL; }
+    if (!*dc) *dc = CreateCompatibleDC(NULL);
+    if (!*dc) return 0;
+    BITMAPINFO bi = { 0 };
+    bi.bmiHeader.biSize        = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth       = w;
+    bi.bmiHeader.biHeight      = -h;
+    bi.bmiHeader.biPlanes      = 1;
+    bi.bmiHeader.biBitCount    = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    *bm = CreateDIBSection(*dc, &bi, DIB_RGB_COLORS, bits, NULL, 0);
+    if (!*bm) return 0;
+    *orig = SelectObject(*dc, *bm);
+    *cw = w; *ch = h;
+    return 1;
+}
+
+static int strip_render(UINT dpi, int w, int h, int padX, int gap, int iw, int ih, const POINT *ptDst)
+{
+    int val = -1;
+    if (g_ready && g_st.usage >= 0) {
+        int r = (int)floor(g_st.usage + 0.5);
+        if (r < 0) r = 0;
+        if (r > 100) r = 100;
+        val = r;
+    }
+    if (g_skey.w == w && g_skey.h == h && g_skey.dpi == dpi &&
+        g_skey.light == g_lightBar && g_skey.hover == g_stripHover && g_skey.val == val)
+        return 0;
+
+    if (!strip_ensure_font(dpi)) return 0;
+    if (!strip_ensure_dib(&g_sdc, &g_sbm, &g_sbmOrig, &g_sbits, &g_sW, &g_sH, w, h)) return 0;
+    if (!strip_ensure_dib(&g_tdc, &g_tbm, &g_tbmOrig, &g_tbits, &g_tW, &g_tH, g_sTextW, h)) return 0;
+
+    DWORD *px = (DWORD *)g_sbits;
+    memset(px, 0, (size_t)w * h * sizeof *px);
+
+    /* Fundo da pílula: alpha 1/255 (invisível) para capturar clique/hover em toda
+     * a área, ou destaque suave ao passar o mouse (estilo botão da barra do Win11). */
+    double rad = SC(5);
+    if (g_stripHover) {
+        double br = g_lightBar ? 0.0 : 1.0;
+        double ba = g_lightBar ? 0.07 : 0.10;
+        enum { SS = 4 };
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int hit = 0;
+                for (int sy = 0; sy < SS; sy++)
+                    for (int sx = 0; sx < SS; sx++)
+                        if (sym_rrect(x + (sx + 0.5) / SS, y + (sy + 0.5) / SS, 0.5, 0.5, w - 0.5, h - 0.5, rad))
+                            hit++;
+                if (!hit) continue;
+                double a = ba * hit / (SS * SS);
+                DWORD c = (DWORD)(br * a * 255.0 + 0.5);
+                DWORD A = (DWORD)(a * 255.0 + 0.5);
+                if (A < 1) A = 1;
+                if (c > A) c = A;
+                px[y * w + x] = (A << 24) | (c << 16) | (c << 8) | c;
+            }
+        }
+    } else {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                if (sym_rrect(x + 0.5, y + 0.5, 0.5, 0.5, w - 0.5, h - 0.5, rad))
+                    px[y * w + x] = 0x01000000;
+    }
+
+    /* Símbolo vetorial do monitor */
+    draw_symbol_over(px, w, h, padX, (h - ih) / 2, iw, ih, D->icon, D->accent, g_lightBar);
+
+    /* Texto do percentual (renderizado em branco sobre preto para extrair alpha limpo) */
+    memset(g_tbits, 0, (size_t)g_sTextW * h * 4);
+    HGDIOBJ of = SelectObject(g_tdc, g_sfont);
+    SetBkMode(g_tdc, TRANSPARENT);
+    SetTextColor(g_tdc, RGB(255, 255, 255));
+    wchar_t txt[16];
+    if (val >= 0) _snwprintf_s(txt, 16, _TRUNCATE, L"%d%%", val);
+    else          wcscpy_s(txt, 16, L"\x2014");
+    RECT tr = { 0, 0, g_sTextW, h };
+    DrawTextW(g_tdc, txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    GdiFlush();
+    SelectObject(g_tdc, of);
+
+    RGBf fg = rgbf(g_lightBar ? RGB(24, 24, 24) : RGB(245, 245, 245));
+    const BYTE *tp = (const BYTE *)g_tbits;
+    int tx0 = padX + iw + gap;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < g_sTextW; x++) {
+            int dx = tx0 + x;
+            if (dx < 0 || dx >= w) continue;
+            BYTE cov = tp[(y * g_sTextW + x) * 4 + 1];
+            if (!cov) continue;
+            double sa = cov / 255.0;
+            double sr = fg.r * sa, sg = fg.g * sa, sb = fg.b * sa;
+            DWORD dp = px[y * w + dx];
+            double da = ((dp >> 24) & 0xFF) / 255.0;
+            double dr = ((dp >> 16) & 0xFF) / 255.0;
+            double dg = ((dp >> 8)  & 0xFF) / 255.0;
+            double db = (dp         & 0xFF) / 255.0;
+            double oa = sa + da * (1.0 - sa);
+            double or_ = sr + dr * (1.0 - sa);
+            double og_ = sg + dg * (1.0 - sa);
+            double ob_ = sb + db * (1.0 - sa);
+            if (oa > 1.0) oa = 1.0;
+            if (or_ > oa) or_ = oa;
+            if (og_ > oa) og_ = oa;
+            if (ob_ > oa) ob_ = oa;
+            px[y * w + dx] = ((DWORD)(oa * 255.0 + 0.5) << 24) |
+                             ((DWORD)(or_ * 255.0 + 0.5) << 16) |
+                             ((DWORD)(og_ * 255.0 + 0.5) << 8) |
+                             (DWORD)(ob_ * 255.0 + 0.5);
+        }
+    }
+
+    POINT ptSrc = { 0, 0 };
+    SIZE sz = { w, h };
+    BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    HDC hdcScr = GetDC(NULL);
+    UpdateLayeredWindow(g_strip, hdcScr, (POINT *)ptDst, &sz, g_sdc, &ptSrc, 0, &bf, ULW_ALPHA);
+    ReleaseDC(NULL, hdcScr);
+
+    g_skey.w = w; g_skey.h = h; g_skey.dpi = dpi;
+    g_skey.light = g_lightBar; g_skey.hover = g_stripHover; g_skey.val = val;
+    return 1;
+}
+
+static int strip_is_fullscreen(HWND tb, const RECT *monRect)
+{
+    /* Não usar QUNS_BUSY: no Windows 11 ele dispara em situações normais (Focus Assist,
+     * apps UWP, outro monitor). Confiar só em D3D exclusivo ou janela ativa cobrindo o monitor. */
+    QUERY_USER_NOTIFICATION_STATE quns;
+    if (SUCCEEDED(SHQueryUserNotificationState(&quns)) &&
+        quns == QUNS_RUNNING_D3D_FULL_SCREEN)
+        return 1;
+
+    HWND fg = GetForegroundWindow();
+    if (!fg || fg == tb || fg == g_strip || fg == g_popup || !IsWindowVisible(fg) || IsIconic(fg))
+        return 0;
+
+    if (GetWindowLongPtrW(fg, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)
+        return 0;
+
+    wchar_t cls[64] = { 0 };
+    GetClassNameW(fg, cls, 64);
+    if (wcscmp(cls, L"Shell_TrayWnd") == 0 ||
+        wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+        wcscmp(cls, L"Progman") == 0 ||
+        wcscmp(cls, L"WorkerW") == 0 ||
+        wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0 ||
+        wcscmp(cls, L"XamlExplorerHostIslandWindow") == 0 ||
+        wcsncmp(cls, L"1155dosilicon.", 14) == 0)
+        return 0;
+
+    RECT fr;
+    if (FAILED(DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &fr, sizeof fr))) {
+        if (!GetWindowRect(fg, &fr)) return 0;
+    }
+    if (fr.left <= monRect->left && fr.top <= monRect->top &&
+        fr.right >= monRect->right && fr.bottom >= monRect->bottom)
+        return 1;
+    return 0;
+}
+
+static void strip_ensure_above(HWND tb)
+{
+    for (HWND hw = GetWindow(g_strip, GW_HWNDPREV); hw; hw = GetWindow(hw, GW_HWNDPREV)) {
+        if (hw == tb) {
+            SetWindowPos(g_strip, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            return;
+        }
+    }
+}
+
+static void strip_update(int forcePos)
+{
+    if (g_mode != 2 || !g_strip) return;
+    theme_refresh();
+
+    HWND tb = FindWindowW(L"Shell_TrayWnd", NULL);
+    if (!tb || !IsWindowVisible(tb)) { strip_hide(); return; }
+    RECT tr;
+    if (!GetWindowRect(tb, &tr)) { strip_hide(); return; }
+
+    HMONITOR mon = MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = { sizeof mi };
+    if (!GetMonitorInfoW(mon, &mi)) { strip_hide(); return; }
+
+    int tbW = tr.right - tr.left, tbH = tr.bottom - tr.top;
+    if (tbW < 100 || tbH < 20 ||
+        tr.top >= mi.rcMonitor.bottom - 4 || tr.bottom <= mi.rcMonitor.top + 4) {
+        strip_hide();
+        return;
+    }
+    if (strip_is_fullscreen(tb, &mi.rcMonitor)) {
+        strip_hide();
+        return;
+    }
+
+    UINT dpi = GetDpiForWindow(tb);
+    if (!dpi) dpi = GetDpiForSystem();
+    if (!strip_ensure_font(dpi)) return;
+
+    int bw, bh;
+    symbol_base_size(D->icon, &bw, &bh);
+    int iw = SC(bw), ih = SC(bh);
+    int padX = SC(6), gap = SC(5);
+    int w = padX + iw + gap + g_sTextW + padX;
+    int h = tbH - SC(8);
+    if (h < SC(26)) h = SC(26);
+    if (h > SC(40)) h = SC(40);
+
+    int y = tr.top + (tbH - h) / 2;
+    int pgap = SC(2);
+    int myIdx = strip_my_index();
+    int x;
+
+    if (g_stripSide == 0) {
+        /* Esquerda da barra (espaço livre na barra centralizada do Win11) */
+        int x0 = tr.left + SC(10);
+        DWORD widgets = 0, sz = sizeof widgets;
+        if (RegGetValueW(HKEY_CURRENT_USER, ADV_KEY, L"TaskbarDa",
+                         RRF_RT_REG_DWORD, NULL, &widgets, &sz) == ERROR_SUCCESS && widgets == 1)
+            x0 += SC(156);
+        for (int k = 0; k < myIdx; k++) {
+            wchar_t cls[96];
+            strip_peer_class(STRIP_ORDER[k], cls, 96);
+            HWND hw = FindWindowW(cls, NULL);
+            if (hw && IsWindowVisible(hw)) {
+                RECT r;
+                if (GetWindowRect(hw, &r) && r.right > r.left)
+                    x0 += (r.right - r.left) + pgap;
+            }
+        }
+        x = x0;
+    } else {
+        /* Direita da barra, logo à esquerda da área da bandeja/relógio */
+        int right = tr.right - SC(220);
+        HWND tn = FindWindowExW(tb, NULL, L"TrayNotifyWnd", NULL);
+        if (tn && IsWindowVisible(tn)) {
+            RECT tnr;
+            if (GetWindowRect(tn, &tnr) && tnr.left > tr.left + SC(100) && tnr.left < tr.right)
+                right = tnr.left - SC(8);
+        }
+        for (int k = STRIP_COUNT - 1; k > myIdx; k--) {
+            wchar_t cls[96];
+            strip_peer_class(STRIP_ORDER[k], cls, 96);
+            HWND hw = FindWindowW(cls, NULL);
+            if (hw && IsWindowVisible(hw)) {
+                RECT r;
+                if (GetWindowRect(hw, &r) && r.right > r.left)
+                    right -= (r.right - r.left) + pgap;
+            }
+        }
+        x = right - w;
+    }
+    if (x < tr.left + SC(4)) x = tr.left + SC(4);
+    if (x + w > tr.right - SC(4)) x = tr.right - w - SC(4);
+
+    int wasVis = IsWindowVisible(g_strip);
+    int oldW = g_stripCurW;
+    POINT pt = { x, y };
+    strip_render(dpi, w, h, padX, gap, iw, ih, &pt);
+
+    if (!wasVis) {
+        SetWindowPos(g_strip, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        g_stripCurX = x; g_stripCurY = y; g_stripCurW = w; g_stripCurH = h;
+        strip_notify_peers();
+    } else if (forcePos || x != g_stripCurX || y != g_stripCurY || w != g_stripCurW || h != g_stripCurH) {
+        SetWindowPos(g_strip, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        g_stripCurX = x; g_stripCurY = y; g_stripCurW = w; g_stripCurH = h;
+        if (w != oldW) strip_notify_peers();
+    } else {
+        strip_ensure_above(tb);
+    }
+}
+
+static void CALLBACK fg_win_event(HWINEVENTHOOK hook, DWORD ev, HWND hwnd,
+                                  LONG obj, LONG child, DWORD tid, DWORD time)
+{
+    (void)hook; (void)ev; (void)hwnd; (void)obj; (void)child; (void)tid; (void)time;
+    if (g_mode == 2 && g_wnd && !g_syncPending) {
+        g_syncPending = 1;
+        PostMessageW(g_wnd, WM_STRIP_SYNC, 0, 0);
+    }
+}
+
+static LRESULT CALLBACK strip_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == g_msgStripSync && msg) {
+        g_stripSide = shared_reg_get(L"StripSide", 1, 0, 1);
+        if (g_mode == 2) strip_update(1);
+        return 0;
+    }
+    switch (msg) {
+    case WM_MOUSEMOVE:
+        if (!g_stripHover) {
+            g_stripHover = 1;
+            TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, h, 0 };
+            TrackMouseEvent(&tme);
+            strip_update(0);
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        if (g_stripHover) {
+            g_stripHover = 0;
+            strip_update(0);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        popup_toggle();
+        return 0;
+    case WM_RBUTTONUP: {
+        POINT pt;
+        GetCursorPos(&pt);
+        show_menu(pt.x, pt.y);
+        return 0;
+    }
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
 }
 
 static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -721,10 +1191,19 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         tray_update(1);
         return 0;
     }
+    if (msg == g_msgStripSync && msg) {
+        g_stripSide = shared_reg_get(L"StripSide", 1, 0, 1);
+        if (g_mode == 2) strip_update(1);
+        return 0;
+    }
     switch (msg) {
     case WM_TIMER:
         if (wp == TIMER_SAMPLE) do_sample();
         else if (wp == TIMER_RETRY) try_init();
+        return 0;
+    case WM_STRIP_SYNC:
+        g_syncPending = 0;
+        if (g_mode == 2) strip_update(0);
         return 0;
     case WM_TRAY:
         switch (LOWORD(lp)) {
@@ -745,7 +1224,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (IsWindowVisible(g_popup)) InvalidateRect(g_popup, NULL, FALSE);
         return 0;
     case WM_DESTROY:
-        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        if (g_trayAdded) { Shell_NotifyIconW(NIM_DELETE, &g_nid); g_trayAdded = 0; }
+        strip_hide();
         PostQuitMessage(0);
         return 0;
     }
@@ -818,13 +1298,15 @@ int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
     HANDLE mutex = CreateMutexW(NULL, TRUE, mx);
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;   /* já está rodando */
 
-    g_interval = reg_get(L"UpdateInterval", 1, 1, 10);
-    g_mode     = reg_get(L"IconMode", 0, 0, 1);
+    g_interval  = reg_get(L"UpdateInterval", 1, 1, 10);
+    g_mode      = reg_get(L"IconMode", 2, 0, 2);
+    g_stripSide = shared_reg_get(L"StripSide", 1, 0, 1);
     theme_init();
 
-    wchar_t wcls[96], pcls[96];
+    wchar_t wcls[96], pcls[96], scls[96];
     _snwprintf_s(wcls, 96, _TRUNCATE, L"1155dosilicon.%s", d->appId);
     _snwprintf_s(pcls, 96, _TRUNCATE, L"1155dosilicon.%s.popup", d->appId);
+    strip_peer_class(d->appId, scls, 96);
     HICON appBig = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON,
                                      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
     HICON appSm  = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON,
@@ -848,17 +1330,35 @@ int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
     pc.style = CS_DROPSHADOW;
     RegisterClassExW(&pc);
 
+    WNDCLASSEXW sc = { sizeof sc };
+    sc.lpfnWndProc = strip_proc;
+    sc.hInstance = hi;
+    sc.hIcon = appBig;
+    sc.hIconSm = appSm;
+    sc.hCursor = LoadCursorW(NULL, IDC_HAND);
+    sc.lpszClassName = scls;
+    RegisterClassExW(&sc);
+
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    g_msgStripSync      = RegisterWindowMessageW(L"1155dosilicon.StripSync");
     g_wnd = CreateWindowExW(0, wc.lpszClassName, d->appId, 0, 0, 0, 0, 0, NULL, NULL, hi, NULL);
     g_popup = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, pc.lpszClassName, d->label,
                               WS_POPUP | WS_BORDER, 0, 0, 300, 200, NULL, NULL, hi, NULL);
+    g_strip = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                              sc.lpszClassName, d->label, WS_POPUP,
+                              0, 0, 1, 1, NULL, NULL, hi, NULL);
     DWORD corner = 2; /* DWMWCP_ROUND */
     DwmSetWindowAttribute(g_popup, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof corner);
     BOOL dark = !light_theme(L"AppsUseLightTheme");
     DwmSetWindowAttribute(g_popup, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    /* se rodar elevado, o Explorer (sem elevação) ainda precisa falar conosco */
+    /* se rodar elevado, o Explorer e os outros monitores (sem elevação) precisam falar conosco */
     ChangeWindowMessageFilterEx(g_wnd, g_msgTaskbarCreated, MSGFLT_ALLOW, NULL);
     ChangeWindowMessageFilterEx(g_wnd, WM_TRAY, MSGFLT_ALLOW, NULL);
+    ChangeWindowMessageFilterEx(g_wnd, g_msgStripSync, MSGFLT_ALLOW, NULL);
+    ChangeWindowMessageFilterEx(g_strip, g_msgStripSync, MSGFLT_ALLOW, NULL);
+
+    g_fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL,
+                               fg_win_event, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
     g_nid.cbSize = sizeof g_nid;
     g_nid.hWnd = g_wnd;
@@ -872,6 +1372,9 @@ int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    if (g_fgHook) { UnhookWinEvent(g_fgHook); g_fgHook = NULL; }
+    if (g_strip) { DestroyWindow(g_strip); g_strip = NULL; }
+    strip_free();
     if (D->shutdown) D->shutdown();
     if (g_icon) DestroyIcon(g_icon);
     icon_bitmaps_free();

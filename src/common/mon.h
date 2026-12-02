@@ -39,10 +39,19 @@ typedef struct {
     wchar_t barsLabel[32];
 } MonState;
 
+typedef enum {
+    MON_ICON_CPU = 0,
+    MON_ICON_GPU,
+    MON_ICON_RAM,
+    MON_ICON_DISK,
+    MON_ICON_NET
+} MonIcon;
+
 typedef struct {
     const wchar_t *appId;       /* "gpu-monitor" */
     const wchar_t *label;       /* "GPU" */
     COLORREF       accent;
+    MonIcon        icon;        /* símbolo exibido na faixa da barra */
     const wchar_t *notFound;    /* texto quando init() falha */
     int  (*init)(void);         /* 1 = pronto; 0 = tenta de novo em 10 s */
     void (*sample)(double dt, MonState *st);  /* dt em segundos (relógio monotônico) */

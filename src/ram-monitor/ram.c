@@ -343,7 +343,7 @@ static void ram_dump(void (*out)(const wchar_t *))
 }
 
 static const MonDesc DESC = {
-    L"ram-monitor", L"RAM", RGB(169, 0, 255),
+    L"ram-monitor", L"RAM", RGB(169, 0, 255), MON_ICON_RAM,
     L"RAM: falha ao ler a memória \x2014 nova tentativa em 10 s",
     ram_init, ram_sample, ram_shutdown, ram_dump,
 };
