@@ -1,6 +1,6 @@
 # Monitores de CPU, GPU, RAM, disco e rede para a bandeja do Windows
 
-Cinco programas pequenos (de 190 a 220 KB cada), em C puro (Win32), que colocam na bandeja da barra de tarefas um cilindro vertical que enche conforme o uso. Os dois primeiros são o equivalente, no Windows, das extensões do GNOME [`cpu-monitor-gnome`](https://github.com/1155dosilicon/cpu-monitor-gnome) e [`gpu-monitor-gnome`](https://github.com/1155dosilicon/gpu-monitor-gnome).
+Cinco programas pequenos (de 190 a 220 KB cada), em C puro (Win32), que exibem o uso direto na barra de tarefas (faixa com símbolo e percentual, modo padrão) ou na bandeja do sistema (cilindro vertical ou percentual).
 
 - **`cpu-monitor`** (cilindro azul): uso, frequência, temperatura, energia e tensão da CPU, e memória RAM.
 - **`gpu-monitor`** (cilindro vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD e NVIDIA**.
