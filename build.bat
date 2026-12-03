@@ -6,6 +6,11 @@ rem   dist\Monitores-<versao>.zip  a mesma pasta compactada
 setlocal
 cd /d "%~dp0"
 set /p VERSION=<VERSION
+for /f "tokens=1-3 delims=." %%a in ("%VERSION%") do (
+    set "VER_MAJOR=%%a"
+    set "VER_MINOR=%%b"
+    set "VER_PATCH=%%c"
+)
 set "PKG=dist\Monitores-%VERSION%"
 
 where cl >nul 2>nul && goto :have_cl
@@ -28,11 +33,11 @@ set LIBS=user32.lib gdi32.lib shell32.lib advapi32.lib pdh.lib dwmapi.lib
 rem Gera o icone de cilindro (.ico -> .res) de cada monitor, na mesma cor do DESC
 cl /nologo /O2 /W4 /std:c17 /utf-8 /DNDEBUG /MT /Fobuild\ src\common\mkicon.c /Fe:build\mkicon.exe ^
    /link ole32.lib windowscodecs.lib || exit /b 1
-call :mkres gpu-monitor  FF0303 || exit /b 1
-call :mkres cpu-monitor  0040FF || exit /b 1
-call :mkres ram-monitor  A900FF || exit /b 1
-call :mkres disk-monitor 00FF05 || exit /b 1
-call :mkres net-monitor  E1F207 || exit /b 1
+call :mkres gpu-monitor  FF0303 "Monitor de GPU"   || exit /b 1
+call :mkres cpu-monitor  0040FF "Monitor de CPU"   || exit /b 1
+call :mkres ram-monitor  A900FF "Monitor de RAM"   || exit /b 1
+call :mkres disk-monitor 00FF05 "Monitor de Disco" || exit /b 1
+call :mkres net-monitor  E1F207 "Monitor de Rede"  || exit /b 1
 
 cl %CFLAGS% src\gpu-monitor\gpu.c src\gpu-monitor\adl.c src\gpu-monitor\nv.c src\common\mon.c build\gpu-monitor.res /Fe:build\gpu-monitor.exe ^
    /link %LFLAGS% %LIBS% dxgi.lib dxguid.lib || exit /b 1
@@ -73,5 +78,5 @@ exit /b 0
 
 :mkres
 build\mkicon.exe "build\%~1.ico" %~2 || exit /b 1
-rc /nologo /i build /dICON_FILE=\"%~1.ico\" /fo "build\%~1.res" src\common\app.rc || exit /b 1
+rc /nologo /i build "/dICON_FILE=\"%~1.ico\"" "/dAPP_DESC=\"%~3\"" "/dAPP_ORIG=\"%~1.exe\"" "/dAPP_VER_STR=\"%VERSION%\"" /dVER_MAJOR=%VER_MAJOR% /dVER_MINOR=%VER_MINOR% /dVER_PATCH=%VER_PATCH% /fo "build\%~1.res" src\common\app.rc || exit /b 1
 exit /b 0

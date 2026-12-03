@@ -1,1 +1,32 @@
+#include <winver.h>
+
 1 ICON ICON_FILE
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     VER_MAJOR,VER_MINOR,VER_PATCH,0
+PRODUCTVERSION  VER_MAJOR,VER_MINOR,VER_PATCH,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "1155dosilicon\0"
+            VALUE "FileDescription",  APP_DESC "\0"
+            VALUE "FileVersion",      APP_VER_STR "\0"
+            VALUE "InternalName",     APP_ORIG "\0"
+            VALUE "LegalCopyright",   "MIT, 1155dosilicon\0"
+            VALUE "OriginalFilename", APP_ORIG "\0"
+            VALUE "ProductName",      "Monitores de CPU, GPU, RAM, disco e rede\0"
+            VALUE "ProductVersion",   APP_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
