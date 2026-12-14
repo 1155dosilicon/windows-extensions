@@ -1,12 +1,32 @@
-# Monitores de CPU, GPU, RAM, disco e rede para a bandeja do Windows
+<div align="center">
 
-Cinco programas pequenos (de 190 a 220 KB cada), em C puro (Win32), que exibem o uso direto na barra de tarefas (faixa com símbolo e percentual, modo padrão) ou na bandeja do sistema (cilindro vertical ou percentual).
+<img src="assets/monitores.svg" alt="" width="96">
 
-- **`cpu-monitor`** (cilindro azul): uso, frequência, temperatura, energia e tensão da CPU, e memória RAM.
-- **`gpu-monitor`** (cilindro vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD e NVIDIA**.
-- **`ram-monitor`** (cilindro roxo): memória em uso, disponível, em espera, livre e modificada, confirmada, pools, paginação, e tipo, velocidade e slots dos módulos.
-- **`disk-monitor`** (cilindro verde): tempo ativo, leitura, gravação e tempo de resposta de cada disco físico, e espaço livre de cada unidade.
-- **`net-monitor`** (cilindro amarelo): recebendo, enviando e uso do link de cada adaptador de rede, com velocidade do link e IPv4.
+# 🖥️ Monitores para a barra do Windows
+
+**Cinco monitores de hardware leves (~200 KB cada) em C puro e Win32 para a barra de tarefas e bandeja do Windows.**
+
+CPU, GPU (AMD e NVIDIA), RAM, disco e rede direto na barra com popup detalhado ao vivo — sem `.NET`, sem Electron e sem dependências externas.
+
+[![C17](https://img.shields.io/badge/C-C17%20%2B%20Win32-555555?logo=c)](https://github.com/1155dosilicon/windows-extensions)
+[![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%2F11%20x64-0078D6)](https://github.com/1155dosilicon/windows-extensions)
+[![Release](https://img.shields.io/github/v/release/1155dosilicon/windows-extensions?label=vers%C3%A3o&color=22c55e)](https://github.com/1155dosilicon/windows-extensions/releases/latest)
+
+[**⬇️ Baixar**](https://github.com/1155dosilicon/windows-extensions/releases/latest) · [**🚀 Instalação**](#instala%C3%A7%C3%A3o) · [**⚙️ Compatibilidade**](#compatibilidade) · [**🔬 Como é medido**](#como-%C3%A9-medido)
+
+<p>
+  <img src="docs/img/barra.png" alt="Cinco monitores exibidos na barra de tarefas do Windows" width="460">
+</p>
+
+</div>
+
+---
+
+- **`cpu-monitor`** (azul): uso, frequência, temperatura, energia e tensão da CPU, e memória RAM.
+- **`gpu-monitor`** (vermelho): uso por motor, VRAM, temperatura, clocks, ventoinha, energia e PCIe de **GPUs AMD e NVIDIA**.
+- **`ram-monitor`** (roxo): memória em uso, disponível, em espera, livre e modificada, confirmada, pools, paginação, e tipo, velocidade e slots dos módulos.
+- **`disk-monitor`** (verde): tempo ativo, leitura, gravação e tempo de resposta de cada disco físico, e espaço livre de cada unidade.
+- **`net-monitor`** (amarelo): recebendo, enviando e uso do link de cada adaptador de rede, com velocidade do link e IPv4.
 
 Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeon E9173** (Polaris 12 "Lexa") e uma **NVIDIA GeForce GTX 550 Ti** (Fermi), mas funcionam com qualquer CPU e qualquer GPU AMD ou NVIDIA. RAM, disco e rede foram testados na mesma máquina: 4 módulos DDR3 1333, um RAID 0 Intel de HDs e um adaptador Wi-Fi USB TP-Link. Veja [Compatibilidade](#compatibilidade).
 
@@ -16,42 +36,14 @@ Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeo
 | Clique | Popup com todos os detalhes, atualizado ao vivo |
 | Clique direito | Menu: intervalo de atualização, modo de exibição (faixa na barra com símbolo + %, cilindro ou percentual na bandeja), posição na barra (esquerda ou direita), iniciar com o Windows, Gerenciador de Tarefas, sair |
 
-```
-GPU                                   CPU
-Uso GPU             7%                Uso CPU          12%
-  3D                7%                Utilidade        15%  (Gerenciador de Tarefas)
-  Compute           0%                Frequência       3891 MHz  (base 3500 MHz)
-  Copy              1%                  por núcleo     3900 3891 3880 3900 MHz
-  Video Decode      0%                Temp             48 °C  (Tjmax 105 °C)
-VRAM                512MiB / 2.0GiB     por núcleo     46 48 45 47 °C
-Compartilhada       120MiB / 5.9GiB   Energia          pacote 25.3 W  núcleos 18.1 W
-Temp                48 °C             Tensão (VID)     1.052 V
-Clocks              núcleo 214 MHz …  Memória          5.2GiB / 11.9GiB (43%)
-Ventoinha           0 RPM  (0%)       …
-Energia             6.0 W             [barras de uso por processador lógico]
-PCIe                x8  (máx x8)
-Atividade (driver)  5%
-```
-
-```
-RAM                                     Disco
-Em uso              4.2GiB / 11.9GiB    Tempo ativo         16%
-Disponível          7.8GiB              Leitura             0B/s
-  Em espera (cache) 4.9GiB              Gravação            1MiB/s
-  Livre             2.9GiB              Disco 0
-Modificada          57MiB                 Tipo              HD, RAID, 335.4GiB
-Confirmada          5.0GiB / 14.3GiB      Tempo de resposta 0.9 ms
-Paginação           entrada 21/s …        C:                289.2GiB livres de 334.6GiB
-Hardware            DDR3 1333 MT/s      [barras de tempo ativo por disco]
-Slots usados        4 de 4  DIMM
-                                        Rede
-                                        Uso do link         0%
-                                        Recebendo           2.6 kbit/s  (330B/s)
-                                        Enviando            1.3 kbit/s  (165B/s)
-                                        Wi-Fi
-                                          Link              130 Mbit/s
-                                          IPv4              192.168.0.6/24
-```
+<p align="center">
+  <img src="docs/img/popup-cpu.png" alt="Popup do monitor de CPU" width="48%">
+  <img src="docs/img/popup-gpu.png" alt="Popup do monitor de GPU" width="48%">
+</p>
+<p align="center">
+  <img src="docs/img/popup-ram.png" alt="Popup do monitor de RAM" width="48%">
+  <img src="docs/img/popup-disk.png" alt="Popup do monitor de Disco" width="48%">
+</p>
 
 Sensores que o hardware ou o driver não expõe aparecem como `N/A`. Uma leitura que falha três vezes seguidas aparece como `—`.
 
