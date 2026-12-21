@@ -21,7 +21,7 @@ $version = (Get-Content (Join-Path $src 'VERSION') -TotalCount 1).Trim()
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 
-# Com o PawnIO o cpu-monitor roda elevado, e um PowerShell comum não consegue encerrá-lo:
+# Com um PawnIO antigo o cpu-monitor roda elevado, e um PowerShell comum não consegue encerrá-lo:
 # nesse caso só o taskkill é elevado.
 foreach ($p in @(Get-Process $apps -ErrorAction SilentlyContinue)) {
     try { Stop-Process -Id $p.Id -Force -ErrorAction Stop }

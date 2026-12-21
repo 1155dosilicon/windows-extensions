@@ -421,8 +421,9 @@ static int is_elevated(void)
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, LPWSTR cmd, int show)
 {
     (void)prev; (void)show;
-    /* Os MSRs exigem administrador. Se o PawnIO está instalado e não estamos
-     * elevados, reabre elevado; se o usuário recusar, segue sem os MSRs. */
+    /* O PawnIO 2.x abre os MSRs sem administrador. Se o PawnIO recusar por
+     * falta de administrador (versões antigas), reabre elevado; se o usuário
+     * recusar, segue sem os MSRs. */
     if (!wcsstr(cmd, L"--no-elevate") && !wcsstr(cmd, L"--dump") && !is_elevated() &&
         msr_open() == MSR_NO_ADMIN) {
         wchar_t exe[MAX_PATH];
