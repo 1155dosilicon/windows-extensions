@@ -441,6 +441,38 @@ static Pal palette(void)
     return p;
 }
 
+static int CALLBACK font_found(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp)
+{
+    (void)lf; (void)tm; (void)type;
+    *(int *)lp = 1;
+    return 0;
+}
+
+enum { UI_TEXT, UI_SMALL, UI_SEMIBOLD };
+
+/* Segoe UI Variable (Windows 11) no tamanho óptico de cada uso. No Windows 10
+ * ela não existe e o GDI trocaria por outra fonte qualquer, então cai para a
+ * Segoe UI. O semibold é uma família à parte e vai com FW_NORMAL: pedir
+ * FW_SEMIBOLD na família normal faz o GDI entregar negrito (peso 700). */
+static const wchar_t *ui_face(int kind)
+{
+    static int checked, has;
+    if (!checked) {
+        LOGFONTW lf = { 0 };
+        lf.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(lf.lfFaceName, LF_FACESIZE, L"Segoe UI Variable Text");
+        HDC dc = GetDC(NULL);
+        EnumFontFamiliesExW(dc, &lf, font_found, (LPARAM)&has, 0);
+        ReleaseDC(NULL, dc);
+        checked = 1;
+    }
+    switch (kind) {
+    case UI_SMALL:    return has ? L"Segoe UI Variable Small" : L"Segoe UI";
+    case UI_SEMIBOLD: return has ? L"Segoe UI Variable Text Semibold" : L"Segoe UI Semibold";
+    default:          return has ? L"Segoe UI Variable Text" : L"Segoe UI";
+    }
+}
+
 static HFONT mkfont(UINT dpi, int pt, int weight, const wchar_t *face)
 {
     return CreateFontW(-MulDiv(pt, dpi, 72), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET,
@@ -454,9 +486,9 @@ static HFONT mkfont(UINT dpi, int pt, int weight, const wchar_t *face)
 static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
 {
     Pal pal = palette();
-    HFONT ftitle = mkfont(dpi, 10, FW_SEMIBOLD, L"Segoe UI");
-    HFONT fmono  = mkfont(dpi, 10, FW_NORMAL, L"Consolas");
-    HFONT fsmall = mkfont(dpi, 8, FW_NORMAL, L"Segoe UI");
+    HFONT ftitle = mkfont(dpi, 10, FW_NORMAL, ui_face(UI_SEMIBOLD));
+    HFONT fbody  = mkfont(dpi, 10, FW_NORMAL, ui_face(UI_TEXT));
+    HFONT fsmall = mkfont(dpi, 8, FW_NORMAL, ui_face(UI_SMALL));
     HGDIOBJ of = SelectObject(dc, ftitle);
     SetBkMode(dc, TRANSPARENT);
 
@@ -486,7 +518,7 @@ static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
 
     if (g_ready) {
         /* linhas "Rótulo\tValor" */
-        SelectObject(dc, fmono);
+        SelectObject(dc, fbody);
         TEXTMETRICW tm;
         GetTextMetricsW(dc, &tm);
         int lh = tm.tmHeight + SC(2);
@@ -576,7 +608,7 @@ static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
 
     SelectObject(dc, of);
     DeleteObject(ftitle);
-    DeleteObject(fmono);
+    DeleteObject(fbody);
     DeleteObject(fsmall);
     SIZE out = { w + 2 * pad, y };
     return out;
@@ -845,7 +877,7 @@ static int strip_ensure_font(UINT dpi)
     if (g_sfont) { DeleteObject(g_sfont); g_sfont = NULL; }
     g_sfont = CreateFontW(-MulDiv(10, (int)dpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0,
                           DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                          ANTIALIASED_QUALITY, FIXED_PITCH, L"Consolas");
+                          ANTIALIASED_QUALITY, DEFAULT_PITCH, ui_face(UI_TEXT));
     if (!g_sfont) return 0;
     g_sfontDpi = dpi;
     HDC dc = GetDC(NULL);
@@ -940,8 +972,10 @@ static int strip_render(UINT dpi, int w, int h, int padX, int gap, int iw, int i
     wchar_t txt[16];
     if (val >= 0) _snwprintf_s(txt, 16, _TRUNCATE, L"%d%%", val);
     else          wcscpy_s(txt, 16, L"\x2014");
-    RECT tr = { 0, 0, g_sTextW, h };
-    DrawTextW(g_tdc, txt, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    /* À direita: os algarismos da Segoe UI têm larguras diferentes, e assim o
+     * "%" fica parado quando o valor muda. */
+    RECT tr = { 0, 0, g_sTextW - SC(1), h };
+    DrawTextW(g_tdc, txt, -1, &tr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     GdiFlush();
     SelectObject(g_tdc, of);
 
