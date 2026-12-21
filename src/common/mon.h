@@ -14,6 +14,14 @@
 
 #define MON_MAX_BARS 64
 
+/* Marcas opcionais em MonState.lines (o popup as desenha; o --dump as traduz):
+ *   MON_SECTION L"Título\tDetalhe\n"
+ *       abre uma seção: título em semibold e detalhe opcional em cinza, à direita.
+ *   L"Rótulo\t" MON_METER L"42" MON_METER L"Texto\n"
+ *       barra horizontal de 0 a 100 antes do texto do valor. */
+#define MON_SECTION L"\x01"
+#define MON_METER   L"\x02"
+
 /* Valor de um sensor.
  * Nunca funcionou        -> "N/A"  (a placa/OS não expõe)
  * Falhou 3x seguidas     -> "—"
@@ -62,5 +70,9 @@ typedef struct {
 int  mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline);
 
 void appendf(wchar_t *buf, size_t cap, const wchar_t *fmt, ...);
+/* Números como no Windows em pt-BR: vírgula decimal e espaço antes da
+ * unidade ("442,1 GiB", "0,3 ms"). fmt_bytes e fmt_field já saem assim;
+ * fmt_comma troca o ponto pela vírgula num texto montado à mão. */
+void fmt_comma(wchar_t *s);
 void fmt_bytes(wchar_t *out, size_t cap, double bytes);
 void fmt_field(wchar_t *out, size_t cap, const Field *f, const wchar_t *fmt);

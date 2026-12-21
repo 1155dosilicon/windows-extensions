@@ -190,6 +190,17 @@ static void group_name(const wchar_t *in, wchar_t *out, size_t cap)
     if (n) out[n] = 0;
 }
 
+/* "VRAM  1,2 GiB de 4,0 GiB  [barra]" */
+static void add_mem(wchar_t *L, size_t C, const wchar_t *label, const Field *f, double total)
+{
+    wchar_t used[32], tot[32];
+    fmt_bytes(tot, 32, total);
+    if (!field_ok(f)) { appendf(L, C, L"%s\t%s de %s\n", label, field_missing(f), tot); return; }
+    fmt_bytes(used, 32, f->v);
+    if (total > 0) appendf(L, C, L"%s\t" MON_METER L"%.1f" MON_METER L"%s de %s\n", label, f->v * 100 / total, used, tot);
+    else           appendf(L, C, L"%s\t%s de %s\n", label, used, tot);
+}
+
 static void gpu_sample(double dt, MonState *st)
 {
     /* --- uso por motor --- */
@@ -270,8 +281,10 @@ static void gpu_sample(double dt, MonState *st)
 
     wchar_t *L = st->lines;
     const size_t C = _countof(st->lines);
-    fmt_field(s1, 64, &G.usage, L"%.0f%%");
-    appendf(L, C, L"Uso GPU\t%s\n", s1);
+    /* uso: total e por motor */
+    appendf(L, C, MON_SECTION L"Uso\n");
+    if (field_ok(&G.usage)) appendf(L, C, L"Total\t" MON_METER L"%.1f" MON_METER L"%.0f%%\n", G.usage.v, G.usage.v);
+    else                    appendf(L, C, L"Total\t%s\n", field_missing(&G.usage));
 
     /* motores agrupados por nome, mostrando o mais ocupado de cada grupo */
     wchar_t seen[MAX_NODES][32];
@@ -297,37 +310,35 @@ static void gpu_sample(double dt, MonState *st)
             if (field_ok(&G.node[m])) { any = 1; if (G.node[m].v > mxv) mxv = G.node[m].v; }
         }
         if (internal && !(any && mxv >= 0.5)) continue;
-        if (any) appendf(L, C, L"  %s\t%.0f%%\n", g, mxv);
-        else     appendf(L, C, L"  %s\t%s\n", g, everOk ? L"\x2014" : L"N/A");
+        if (any) appendf(L, C, L"%s\t" MON_METER L"%.1f" MON_METER L"%.0f%%\n", g, mxv, mxv);
+        else     appendf(L, C, L"%s\t%s\n", g, everOk ? L"\x2014" : L"N/A");
     }
 
-    fmt_bytes(s2, 64, G.vramTotal);
-    if (field_ok(&G.ded)) {
-        fmt_bytes(s1, 64, G.ded.v);
-        appendf(L, C, L"VRAM\t%s / %s (%.0f%%)\n", s1, s2, G.vramTotal > 0 ? G.ded.v * 100 / G.vramTotal : 0);
-    } else appendf(L, C, L"VRAM\t%s / %s\n", field_missing(&G.ded), s2);
-    fmt_bytes(s2, 64, G.sharedTotal);
-    if (field_ok(&G.shared)) { fmt_bytes(s1, 64, G.shared.v); appendf(L, C, L"Compartilhada\t%s / %s\n", s1, s2); }
-    else appendf(L, C, L"Compartilhada\t%s / %s\n", field_missing(&G.shared), s2);
+    /* memória de vídeo */
+    appendf(L, C, MON_SECTION L"Memória\n");
+    add_mem(L, C, L"VRAM", &G.ded, G.vramTotal);
+    add_mem(L, C, L"Compartilhada", &G.shared, G.sharedTotal);
 
+    /* sensores do fabricante */
+    appendf(L, C, MON_SECTION L"Sensores\n");
     fmt_field(s1, 64, &G.temp, L"%.0f \x00B0" L"C");
-    appendf(L, C, L"Temp\t%s\n", s1);
+    appendf(L, C, L"Temperatura\t%s\n", s1);
     fmt_field(s1, 64, &G.core, L"%.0f MHz");
     fmt_field(s2, 64, &G.mem, L"%.0f MHz");
-    appendf(L, C, L"Clocks\tnúcleo %s  memória %s\n", s1, s2);
+    appendf(L, C, L"Clocks\tnúcleo %s \x00B7 memória %s\n", s1, s2);
     if (G.sens && G.sens->pstate) {
         fmt_field(s1, 64, &G.pstate, L"P%.0f");
         appendf(L, C, L"Estado de desempenho\t%s\n", s1);
     }
     fmt_field(s1, 64, &G.fanRpm, L"%.0f RPM");
     fmt_field(s3, 64, &G.fanPct, L"%.0f%%");
-    if (field_ok(&G.fanRpm) || !field_ok(&G.fanPct)) appendf(L, C, L"Ventoinha\t%s  (%s)\n", s1, s3);
+    if (field_ok(&G.fanRpm) || !field_ok(&G.fanPct)) appendf(L, C, L"Ventoinha\t%s \x00B7 %s\n", s1, s3);
     else                                             appendf(L, C, L"Ventoinha\t%s\n", s3);
     fmt_field(s1, 64, &G.power, L"%.1f W");
     appendf(L, C, L"Energia\t%s\n", s1);
     fmt_field(s1, 64, &G.lanes, L"x%.0f");
     fmt_field(s4, 64, &G.maxLanes, L"x%.0f");
-    if (G.maxLanes.seen_ok || !G.lanes.seen_ok) appendf(L, C, L"PCIe\t%s  (máx %s)\n", s1, s4);
+    if (G.maxLanes.seen_ok || !G.lanes.seen_ok) appendf(L, C, L"PCIe\t%s \x00B7 máx %s\n", s1, s4);
     else                                        appendf(L, C, L"PCIe\t%s\n", s1);   /* NVAPI: só a atual */
     fmt_field(s1, 64, &G.act, L"%.0f%%");
     appendf(L, C, L"Atividade (driver)\t%s", s1);

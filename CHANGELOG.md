@@ -2,6 +2,19 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.5.0] - 2026-12-21
+
+- Popups reorganizados nos cinco monitores, para ficarem mais fáceis de ler:
+  - informações agrupadas em seções com título em destaque e detalhe à direita (por exemplo `4 núcleos · 8 threads`);
+  - os valores principais ganham uma barra horizontal, que fica vermelha a partir de 90% (laranja na GPU, que já é vermelha);
+  - números no formato brasileiro (`442,1 GiB`, `0 B/s`, `0,3 ms`), também nos tooltips.
+- **CPU:** seções Processador, Temperatura e energia e Sistema. Barras em uso, temperatura (até o Tjmax) e memória. O "Ativo há" virou "Ligado há", sem os segundos.
+- **GPU:** seções Uso (total e cada motor com barra), Memória (VRAM e compartilhada com barra) e Sensores.
+- **RAM:** seções Uso, Sistema e Hardware (tipo e velocidade no título da seção), com barras em uso e memória confirmada.
+- **Disco:** um bloco por disco, com modelo e tipo (`HD · RAID · 465,8 GiB`) no título. Barras no tempo ativo e no espaço usado de cada letra. Saem o resumo do topo e as barras do rodapé, que repetiam o que já está em cada disco.
+- **Rede:** um bloco por adaptador conectado, com o uso do link de cada um (antes só o do mais ocupado). Adaptadores desconectados ganham uma seção com o nome de cada um.
+- Para quem desenvolve: o popup aceita seções e barras horizontais (`MON_SECTION` e `MON_METER` em `mon.h`), e `fmt_bytes()`/`fmt_field()` formatam no padrão pt-BR.
+
 ## [1.4.0] - 2026-12-21
 
 - Nova fonte: a **Faixa na barra** e o popup trocam a `Consolas` pela **Segoe UI Variable**, a mesma do relógio e da barra do Windows 11:

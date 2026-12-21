@@ -49,18 +49,24 @@ void appendf(wchar_t *buf, size_t cap, const wchar_t *fmt, ...)
     va_end(ap);
 }
 
+void fmt_comma(wchar_t *s)
+{
+    for (; *s; s++) if (*s == L'.') *s = L',';
+}
+
 void fmt_bytes(wchar_t *out, size_t cap, double b)
 {
     static const wchar_t *u[] = { L"B", L"KiB", L"MiB", L"GiB", L"TiB" };
     int i = 0;
     while (b >= 1024.0 && i < 4) { b /= 1024.0; i++; }
-    if (i >= 3)       _snwprintf_s(out, cap, _TRUNCATE, L"%.1f%s", b, u[i]);
-    else              _snwprintf_s(out, cap, _TRUNCATE, L"%.0f%s", b, u[i]);
+    if (i >= 3)       _snwprintf_s(out, cap, _TRUNCATE, L"%.1f %s", b, u[i]);
+    else              _snwprintf_s(out, cap, _TRUNCATE, L"%.0f %s", b, u[i]);
+    fmt_comma(out);
 }
 
 void fmt_field(wchar_t *out, size_t cap, const Field *f, const wchar_t *fmt)
 {
-    if (field_ok(f)) _snwprintf_s(out, cap, _TRUNCATE, fmt, f->v);
+    if (field_ok(f)) { _snwprintf_s(out, cap, _TRUNCATE, fmt, f->v); fmt_comma(out); }
     else             wcsncpy_s(out, cap, field_missing(f), _TRUNCATE);
 }
 
@@ -482,6 +488,62 @@ static HFONT mkfont(UINT dpi, int pt, int weight, const wchar_t *face)
 
 #define SC(v) MulDiv((v), (int)dpi, 96)
 
+/* Uma linha de MonState.lines, já separada (veja MON_SECTION e MON_METER). */
+typedef struct {
+    const wchar_t *lab, *val;
+    int nlab, nval;
+    int tab, section, meter;
+    double pct;
+} PopLine;
+
+static const wchar_t *popline_next(const wchar_t *p, PopLine *l)
+{
+    const wchar_t *e = wcschr(p, L'\n');
+    if (!e) e = p + wcslen(p);
+    memset(l, 0, sizeof *l);
+    if (*p == MON_SECTION[0]) { l->section = 1; p++; }
+    const wchar_t *t = wcschr(p, L'\t');
+    l->lab = p;
+    if (t && t < e) {
+        l->tab = 1;
+        l->nlab = (int)(t - p);
+        l->val = t + 1;
+        if (*l->val == MON_METER[0]) {
+            wchar_t *end = NULL;
+            double v = wcstod(l->val + 1, &end);
+            if (end && end < e && *end == MON_METER[0]) {
+                l->meter = 1;
+                l->pct = v < 0 ? 0 : v > 100 ? 100 : v;
+                l->val = end + 1;
+            }
+        }
+        l->nval = (int)(e - l->val);
+    } else {
+        l->nlab = (int)(e - p);
+    }
+    return *e ? e + 1 : e;
+}
+
+/* Cor da barra quase cheia (MON_METER >= 90). Vermelho, ou laranja quando o
+ * monitor já é vermelho (GPU): senão o aviso não se distingue da barra normal. */
+static COLORREF alert_color(void)
+{
+    COLORREF a = D->accent;
+    if (GetRValue(a) > 200 && GetGValue(a) < 100 && GetBValue(a) < 100) return RGB(255, 140, 0);
+    return RGB(232, 72, 85);
+}
+
+static void fill_round(HDC dc, int l, int t, int r, int b, COLORREF c)
+{
+    HBRUSH br = CreateSolidBrush(c);
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, GetStockObject(NULL_PEN));
+    int rad = b - t;
+    RoundRect(dc, l, t, r + 1, b + 1, rad, rad);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(br);
+}
+
 /* Desenha (paint=1) ou só mede (paint=0) o conteúdo do popup. */
 static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
 {
@@ -523,50 +585,80 @@ static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
         GetTextMetricsW(dc, &tm);
         int lh = tm.tmHeight + SC(2);
         int labelw = 0;
+        int mw = SC(72), mh = SC(6);       /* barra de MON_METER */
+        PopLine ln;
         const wchar_t *p = g_st.lines;
         while (*p) {                       /* 1ª passada: largura dos rótulos */
-            const wchar_t *e = wcschr(p, L'\n'); if (!e) e = p + wcslen(p);
-            const wchar_t *t = wcschr(p, L'\t');
-            int n = (t && t < e) ? (int)(t - p) : (int)(e - p);
-            GetTextExtentPoint32W(dc, p, n, &sz);
-            if (t && t < e) labelw = max(labelw, sz.cx);
-            p = *e ? e + 1 : e;
+            p = popline_next(p, &ln);
+            if (ln.section || !ln.tab) continue;
+            GetTextExtentPoint32W(dc, ln.lab, ln.nlab, &sz);
+            labelw = max(labelw, sz.cx);
         }
         labelw += SC(16);
+        int right = client ? client->right - pad : 0;
+        int first = 1;
         p = g_st.lines;
         while (*p) {
-            const wchar_t *e = wcschr(p, L'\n'); if (!e) e = p + wcslen(p);
-            const wchar_t *t = wcschr(p, L'\t');
-            if (t && t < e) {
-                int n1 = (int)(t - p), n2 = (int)(e - t - 1);
-                GetTextExtentPoint32W(dc, t + 1, n2, &sz);
-                w = max(w, labelw + sz.cx);
+            p = popline_next(p, &ln);
+            if (ln.section) {
+                /* título da seção, com o detalhe alinhado à direita */
+                if (!first) y += SC(10);
+                SelectObject(dc, ftitle);
+                GetTextExtentPoint32W(dc, ln.lab, ln.nlab, &sz);
+                int lw = sz.cx;
+                if (paint) { SetTextColor(dc, pal.fg); TextOutW(dc, pad, y, ln.lab, ln.nlab); }
+                SelectObject(dc, fbody);
+                int rw = 0;
+                if (ln.tab && ln.nval) {
+                    GetTextExtentPoint32W(dc, ln.val, ln.nval, &sz);
+                    rw = sz.cx;
+                    if (paint) { SetTextColor(dc, pal.dim); TextOutW(dc, right - rw, y, ln.val, ln.nval); }
+                }
+                w = max(w, lw + (rw ? SC(24) + rw : 0));
+                y += lh + SC(2);
+            } else if (ln.tab) {
+                /* o valor fica na coluna de todos; a barra, na ponta direita */
+                int x = pad + labelw;
+                GetTextExtentPoint32W(dc, ln.val, ln.nval, &sz);
+                w = max(w, labelw + sz.cx + (ln.meter ? SC(16) + mw : 0));
+                if (ln.meter && paint) {
+                    int mx = right - mw, my = y + (lh - mh) / 2;
+                    fill_round(dc, mx, my, right, my + mh, pal.border);
+                    int fw = (int)(mw * ln.pct / 100.0 + 0.5);
+                    /* quase cheio: vermelho, como a barra de espaço do Explorer */
+                    if (fw > 0)
+                        fill_round(dc, mx, my, mx + max(fw, mh), my + mh,
+                                   ln.pct >= 90 ? alert_color() : D->accent);
+                }
                 if (paint) {
                     SetTextColor(dc, pal.dim);
-                    TextOutW(dc, pad, y, p, n1);
+                    TextOutW(dc, pad, y, ln.lab, ln.nlab);
                     SetTextColor(dc, pal.fg);
-                    TextOutW(dc, pad + labelw, y, t + 1, n2);
+                    TextOutW(dc, x, y, ln.val, ln.nval);
                 }
+                y += lh;
             } else {
-                int n = (int)(e - p);
-                GetTextExtentPoint32W(dc, p, n, &sz);
+                GetTextExtentPoint32W(dc, ln.lab, ln.nlab, &sz);
                 w = max(w, sz.cx);
-                if (paint && n) { SetTextColor(dc, pal.dim); TextOutW(dc, pad, y, p, n); }
+                if (paint && ln.nlab) { SetTextColor(dc, pal.dim); TextOutW(dc, pad, y, ln.lab, ln.nlab); }
+                y += lh;
             }
-            y += lh;
-            p = *e ? e + 1 : e;
+            first = 0;
         }
 
         /* barras (ex.: uso por núcleo) */
         if (g_st.nbars > 0) {
-            y += SC(8);
-            SelectObject(dc, fsmall);
+            y += SC(10);
             int bw = SC(16), gap = SC(8), bh = SC(48);
             if (g_st.barsLabel[0]) {
+                /* mesmo estilo do título de uma seção (MON_SECTION) */
+                SelectObject(dc, ftitle);
                 GetTextExtentPoint32W(dc, g_st.barsLabel, (int)wcslen(g_st.barsLabel), &sz);
-                if (paint) { SetTextColor(dc, pal.dim); TextOutW(dc, pad, y, g_st.barsLabel, (int)wcslen(g_st.barsLabel)); }
-                y += sz.cy + SC(4);
+                if (paint) { SetTextColor(dc, pal.fg); TextOutW(dc, pad, y, g_st.barsLabel, (int)wcslen(g_st.barsLabel)); }
+                w = max(w, sz.cx);
+                y += sz.cy + SC(6);
             }
+            SelectObject(dc, fsmall);
             int x = pad;
             HBRUSH bAcc = CreateSolidBrush(D->accent);
             HBRUSH bTrk = CreateSolidBrush(pal.border);
@@ -1297,8 +1389,20 @@ static int run_dump(void)
         if (i == 1) {
             wchar_t t[64];
             out_w(st.title); out_w(L"\n");
-            for (wchar_t *p = st.lines; *p; p++) if (*p == L'\t') *p = L' ';
-            out_w(st.lines);
+            /* seção vira "## Título  Detalhe"; barra vira "Rótulo  [42%]  Texto" */
+            static wchar_t txt[8192];
+            txt[0] = 0;
+            PopLine ln;
+            for (const wchar_t *p = st.lines; *p; ) {
+                p = popline_next(p, &ln);
+                appendf(txt, 8192, L"%s%.*s", ln.section ? L"## " : L"", ln.nlab, ln.lab);
+                if (ln.tab) {
+                    if (ln.meter) appendf(txt, 8192, L"  [%.0f%%]", ln.pct);
+                    appendf(txt, 8192, L"  %.*s", ln.nval, ln.val);
+                }
+                appendf(txt, 8192, L"\n");
+            }
+            out_w(txt);
             out_w(L"\n");
             for (int k = 0; k < st.nbars; k++) {
                 wchar_t nm[8];

@@ -109,7 +109,7 @@ Os valores são exatos dentro de cada intervalo, sem média móvel nem outro fil
 
 ### GPU (`gpu-monitor.exe`)
 
-- **Uso:** o kernel gráfico do Windows (dxgkrnl) guarda, para cada motor da placa (3D, Compute, Copy, Video…), o tempo acumulado de execução em unidades de 100 ns (`D3DKMTQueryStatistics` → `RunningTime`). A cada intervalo, Δrunning / Δt dá a fração exata em que o motor trabalhou. É o mesmo princípio do `drm-engine-*` do fdinfo no Linux, só que já somado para todos os processos. O "Uso GPU" é o motor mais ocupado, de qualquer tipo, o mesmo critério do Gerenciador de Tarefas (na Polaris os motores Compute não são do tipo 3D). Os motores internos do driver (High Priority, Timer, True Audio, Security) só aparecem no popup quando estão trabalhando.
+- **Uso:** o kernel gráfico do Windows (dxgkrnl) guarda, para cada motor da placa (3D, Compute, Copy, Video…), o tempo acumulado de execução em unidades de 100 ns (`D3DKMTQueryStatistics` → `RunningTime`). A cada intervalo, Δrunning / Δt dá a fração exata em que o motor trabalhou. É o mesmo princípio do `drm-engine-*` do fdinfo no Linux, só que já somado para todos os processos. O "Total" de uso é o motor mais ocupado, de qualquer tipo, o mesmo critério do Gerenciador de Tarefas (na Polaris os motores Compute não são do tipo 3D). Os motores internos do driver (High Priority, Timer, True Audio, Security) só aparecem no popup quando estão trabalhando.
 - **VRAM / compartilhada:** contadores `GPU Adapter Memory` do PDH (Dedicated/Shared Usage), filtrados pelo LUID da placa. Os totais vêm do DXGI.
 - **Temperatura, clocks, ventoinha, energia, PCIe** vêm da biblioteca do fabricante, que acompanha o driver e é carregada em tempo de execução (não precisa de SDK para compilar):
   - **AMD:** AMD Display Library (`atiadlxx.dll`). A Polaris usa Overdrive N, e cada leitura cai para Overdrive 5 se a N falhar.
@@ -146,9 +146,9 @@ O módulo `IntelMSR` só permite **ler** uma lista fixa de registradores. Nada �
 
 O gerenciador de partições do Windows mantém contadores acumulados por disco físico, lidos com `IOCTL_DISK_PERFORMANCE` (sem administrador; são os mesmos por trás do `PhysicalDisk` do PDH):
 
-- **Tempo ativo:** 1 − Δtempo ocioso / Δinstante da consulta, os dois no relógio do próprio contador. O cilindro é o disco mais ocupado.
+- **Ativo (tempo ativo):** 1 − Δtempo ocioso / Δinstante da consulta, os dois no relógio do próprio contador. O cilindro é o disco mais ocupado.
 - **Leitura / gravação:** Δbytes / Δt.
-- **Tempo de resposta:** Δ(tempo gasto em leituras e gravações) / Δ(número de operações). Sem operações no intervalo, é 0.
+- **Resposta (tempo de resposta):** Δ(tempo gasto em leituras e gravações) / Δ(número de operações). Sem operações no intervalo, é 0.
 - **Tipo:** SSD ou HD pela penalidade de busca (`StorageDeviceSeekPenaltyProperty`), barramento e tamanho do disco.
 - **Unidades:** cada letra é ligada ao disco pelo `IOCTL_STORAGE_GET_DEVICE_NUMBER`. O espaço livre vem de `GetDiskFreeSpaceEx`.
 
@@ -157,8 +157,8 @@ Os discos são abertos e fechados a cada amostra, então discos USB aparecem e s
 ### Rede (`net-monitor.exe`)
 
 - **Recebendo / enviando:** Δoctetos / Δt dos contadores de 64 bits de cada adaptador (`GetIfEntry2`), mostrados em bits/s (como a velocidade do link) e em bytes/s.
-- **Uso do link:** o maior entre recebendo/link e enviando/link, no adaptador mais ocupado. É o que enche o cilindro. Num link de 1 Gbit/s, navegar normalmente fica perto de 0%: o cilindro só enche de verdade em downloads ou cópias grandes.
-- **Total:** octetos acumulados desde que o adaptador ligou (boot ou reconexão).
+- **Uso do link:** o maior entre recebendo/link e enviando/link, em cada adaptador. O do adaptador mais ocupado é o que enche o cilindro. Num link de 1 Gbit/s, navegar normalmente fica perto de 0%: o cilindro só enche de verdade em downloads ou cópias grandes.
+- **Desde que ligou:** octetos acumulados desde que o adaptador ligou (boot ou reconexão).
 - Só entram interfaces de hardware (`HardwareInterface`), sem as de filtro e a de loopback. A lista de adaptadores e o IPv4 são relidos quando o Windows avisa que um adaptador ou endereço mudou (`NotifyIpInterfaceChange`, `NotifyUnicastIpAddressChange`).
 
 ## Compilar do código-fonte
