@@ -297,65 +297,74 @@ static void cpu_sample(double dt, MonState *st)
     wchar_t *L = st->lines;
     const size_t K = _countof(st->lines);
     st->usage = field_ok(&C.usage) ? C.usage.v : -1;
-    _snwprintf_s(st->title, 128, _TRUNCATE, L"%s  (%d núcleos / %d threads)", C.name, C.ncore, C.ncpu);
+    wcsncpy_s(st->title, 128, C.name, _TRUNCATE);
 
-    fmt_field(s1, 64, &C.usage, L"%.0f%%");
-    appendf(L, K, L"Uso CPU\t%s\n", s1);
+    /* processador: uso e clocks */
+    appendf(L, K, MON_SECTION L"Processador\t%d núcleos \x00B7 %d threads\n", C.ncore, C.ncpu);
+    if (field_ok(&C.usage)) appendf(L, K, L"Uso\t" MON_METER L"%.1f" MON_METER L"%.0f%%\n", C.usage.v, C.usage.v);
+    else                    appendf(L, K, L"Uso\t%s\n", field_missing(&C.usage));
+    /* o número do Gerenciador de Tarefas, que conta o turbo e passa do "Uso" */
     fmt_field(s1, 64, &C.util, L"%.0f%%");
-    appendf(L, K, L"Utilidade\t%s  (Gerenciador de Tarefas)\n", s1);
-
+    appendf(L, K, L"Utilidade\t%s\n", s1);
     fmt_field(s1, 64, &C.freq, L"%.0f MHz");
-    appendf(L, K, L"Frequência\t%s  (base %.0f MHz)\n", s1, C.msrBaseMhz > 0 ? C.msrBaseMhz : C.baseMhz);
+    appendf(L, K, L"Frequência\t%s \x00B7 base %.0f MHz\n", s1, C.msrBaseMhz > 0 ? C.msrBaseMhz : C.baseMhz);
     if (C.msr == MSR_OK) {
         s3[0] = 0;
         for (int k = 0; k < C.ncore; k++) {
             fmt_field(s1, 64, &C.coreFreq[k], L"%.0f");
-            appendf(s3, 256, L"%s%s", k ? L" " : L"", s1);
+            appendf(s3, 256, L"%s%s", k ? L" \x00B7 " : L"", s1);
         }
-        appendf(L, K, L"  por núcleo\t%s MHz\n", s3);
+        appendf(L, K, L"Por núcleo\t%s MHz\n", s3);
+    }
 
+    /* temperatura e energia: só com os MSRs (PawnIO) */
+    appendf(L, K, MON_SECTION L"Temperatura e energia\n");
+    if (C.msr == MSR_OK) {
         fmt_field(s1, 64, &C.pkgTemp, L"%.0f \x00B0" L"C");
-        appendf(L, K, L"Temp\t%s  (Tjmax %.0f \x00B0" L"C)\n", s1, C.tjmax);
+        /* a barra vai até o Tjmax, onde a CPU começa a se proteger */
+        if (field_ok(&C.pkgTemp) && C.tjmax > 0)
+            appendf(L, K, L"Pacote\t" MON_METER L"%.1f" MON_METER L"%s \x00B7 Tjmax %.0f \x00B0" L"C\n",
+                    C.pkgTemp.v * 100.0 / C.tjmax, s1, C.tjmax);
+        else
+            appendf(L, K, L"Pacote\t%s\n", s1);
         s3[0] = 0;
         for (int k = 0; k < C.ncore; k++) {
             fmt_field(s1, 64, &C.coreTemp[k], L"%.0f");
-            appendf(s3, 256, L"%s%s", k ? L" " : L"", s1);
+            appendf(s3, 256, L"%s%s", k ? L" \x00B7 " : L"", s1);
         }
-        appendf(L, K, L"  por núcleo\t%s \x00B0" L"C\n", s3);
-
+        appendf(L, K, L"Por núcleo\t%s \x00B0" L"C\n", s3);
         fmt_field(s1, 64, &C.pkgW, L"%.1f W");
         fmt_field(s2, 64, &C.pp0W, L"%.1f W");
-        appendf(L, K, L"Energia\tpacote %s  núcleos %s\n", s1, s2);
+        appendf(L, K, L"Energia\t%s \x00B7 núcleos %s\n", s1, s2);
         fmt_field(s1, 64, &C.vid, L"%.3f V");
         appendf(L, K, L"Tensão (VID)\t%s\n", s1);
-    } else {
-        appendf(L, K, L"Temp\tN/A\n");
-        appendf(L, K, L"Energia\tN/A\n");
     }
+    appendf(L, K, L"Sensores\t%s\n", msr_status_text(C.msr));   /* sem MSR: diz o que falta */
 
+    /* sistema */
+    appendf(L, K, MON_SECTION L"Sistema\n");
     MEMORYSTATUSEX ms = { sizeof ms };
     int msOk = GlobalMemoryStatusEx(&ms);   /* serve ao popup e ao tooltip */
     if (msOk) {
         fmt_bytes(s1, 64, (double)(ms.ullTotalPhys - ms.ullAvailPhys));
         fmt_bytes(s2, 64, (double)ms.ullTotalPhys);
-        appendf(L, K, L"Memória\t%s / %s (%lu%%)\n", s1, s2, ms.dwMemoryLoad);
+        appendf(L, K, L"Memória\t" MON_METER L"%lu" MON_METER L"%s de %s\n", ms.dwMemoryLoad, s1, s2);
     }
     PERFORMANCE_INFORMATION pi = { sizeof pi };
     if (GetPerformanceInfo(&pi, sizeof pi)) {
         fmt_bytes(s1, 64, (double)pi.CommitTotal * pi.PageSize);
         fmt_bytes(s2, 64, (double)pi.CommitLimit * pi.PageSize);
-        appendf(L, K, L"Confirmada\t%s / %s\n", s1, s2);
-        appendf(L, K, L"Processos\t%lu  threads %lu  handles %lu\n",
+        appendf(L, K, L"Confirmada\t%s de %s\n", s1, s2);
+        appendf(L, K, L"Processos\t%lu \x00B7 %lu threads \x00B7 %lu handles\n",
                 pi.ProcessCount, pi.ThreadCount, pi.HandleCount);
     }
     ULONGLONG up = GetTickCount64() / 1000;
-    appendf(L, K, L"Ativo há\t%llud %02llu:%02llu:%02llu\n",
-            up / 86400, (up / 3600) % 24, (up / 60) % 60, up % 60);
-    appendf(L, K, L"Sensores\t%s", msr_status_text(C.msr));
+    if (up >= 86400) appendf(L, K, L"Ligado há\t%llu d %llu h %02llu min", up / 86400, (up / 3600) % 24, (up / 60) % 60);
+    else             appendf(L, K, L"Ligado há\t%llu h %02llu min", (up / 3600) % 24, (up / 60) % 60);
 
     st->nbars = C.ncpu;
     for (int i = 0; i < C.ncpu; i++) st->bars[i] = field_ok(&C.cpu[i]) ? C.cpu[i].v : 0;
-    wcscpy_s(st->barsLabel, 32, L"Uso por processador lógico (%)");
+    wcscpy_s(st->barsLabel, 32, L"Uso por processador lógico");
 
     fmt_field(s1, 64, &C.usage, L"%.0f%%");
     fmt_field(s2, 64, &C.freq, L"%.0f MHz");

@@ -261,59 +261,67 @@ static void ram_sample(double dt, MonState *st)
     if (R.type[0]) _snwprintf_s(st->title, 128, _TRUNCATE, L"Memória %s %s", s2, R.type);
     else           _snwprintf_s(st->title, 128, _TRUNCATE, L"Memória %s", s2);
 
+    /* uso */
+    appendf(L, K, MON_SECTION L"Uso\n");
     fmt_bytes(s2, 64, R.total);
     if (field_ok(&R.used)) {
         fmt_bytes(s1, 64, R.used.v);
-        appendf(L, K, L"Em uso\t%s / %s (%.0f%%)\n", s1, s2, pct);
-    } else appendf(L, K, L"Em uso\t%s / %s\n", field_missing(&R.used), s2);
-
+        appendf(L, K, L"Em uso\t" MON_METER L"%.1f" MON_METER L"%s de %s\n", pct, s1, s2);
+    } else appendf(L, K, L"Em uso\t%s de %s\n", field_missing(&R.used), s2);
     if (field_ok(&R.avail)) fmt_bytes(s1, 64, R.avail.v); else wcscpy_s(s1, 64, field_missing(&R.avail));
     appendf(L, K, L"Disponível\t%s\n", s1);
     if (field_ok(&R.standby)) fmt_bytes(s1, 64, R.standby.v); else wcscpy_s(s1, 64, field_missing(&R.standby));
-    appendf(L, K, L"  Em espera (cache)\t%s\n", s1);
+    appendf(L, K, L"Em espera (cache)\t%s\n", s1);
     if (field_ok(&R.freeb)) fmt_bytes(s1, 64, R.freeb.v); else wcscpy_s(s1, 64, field_missing(&R.freeb));
-    appendf(L, K, L"  Livre\t%s\n", s1);
+    appendf(L, K, L"Livre\t%s\n", s1);
     if (field_ok(&R.modified)) fmt_bytes(s1, 64, R.modified.v); else wcscpy_s(s1, 64, field_missing(&R.modified));
     appendf(L, K, L"Modificada\t%s\n", s1);
 
+    /* sistema: memória virtual, cache e paginação */
+    appendf(L, K, MON_SECTION L"Sistema\n");
     if (field_ok(&R.commit)) {
         fmt_bytes(s1, 64, R.commit.v);
         fmt_bytes(s2, 64, R.commitLimit.v);
         fmt_bytes(s3, 64, R.commitPeak.v);
-        appendf(L, K, L"Confirmada\t%s / %s  (pico %s)\n", s1, s2, s3);
+        if (R.commitLimit.v > 0)
+            appendf(L, K, L"Confirmada\t" MON_METER L"%.1f" MON_METER L"%s de %s \x00B7 pico %s\n",
+                    R.commit.v * 100.0 / R.commitLimit.v, s1, s2, s3);
+        else
+            appendf(L, K, L"Confirmada\t%s de %s \x00B7 pico %s\n", s1, s2, s3);
         fmt_bytes(s1, 64, R.cache.v);
         appendf(L, K, L"Cache do sistema\t%s\n", s1);
         fmt_bytes(s1, 64, R.paged.v);
         fmt_bytes(s2, 64, R.nonpaged.v);
-        appendf(L, K, L"Pool\tpaginado %s  não paginado %s\n", s1, s2);
+        appendf(L, K, L"Pool\tpaginado %s \x00B7 não paginado %s\n", s1, s2);
     } else {
         appendf(L, K, L"Confirmada\t%s\n", field_missing(&R.commit));
     }
-
     fmt_field(s1, 64, &R.pgIn, L"%.0f");
     fmt_field(s2, 64, &R.pgOut, L"%.0f");
-    appendf(L, K, L"Paginação\tentrada %s/s  saída %s/s (páginas)\n", s1, s2);
+    appendf(L, K, L"Paginação\t%s entrando \x00B7 %s saindo (páginas/s)\n", s1, s2);
 
     /* hardware (SMBIOS) */
+    s1[0] = 0;
+    if (R.type[0]) appendf(s1, 64, L"%s", R.type);
+    if (R.speed > 0) appendf(s1, 64, L"%s%d MT/s", s1[0] ? L" \x00B7 " : L"", R.speed);
+    if (R.maxSpeed > R.speed) appendf(s1, 64, L" (máx %d)", R.maxSpeed);
+    appendf(L, K, MON_SECTION L"Hardware\t%s\n", R.nmod > 0 ? s1 : L"");
     if (R.nmod > 0) {
-        s1[0] = 0;
-        if (R.type[0]) appendf(s1, 64, L"%s ", R.type);
-        if (R.speed > 0) appendf(s1, 64, L"%d MT/s", R.speed);
-        if (R.maxSpeed > R.speed) appendf(s1, 64, L" (máx %d)", R.maxSpeed);
-        appendf(L, K, L"Hardware\t%s\n", s1[0] ? s1 : L"N/A");
-        appendf(L, K, L"Slots usados\t%d de %d%s%s\n", R.nmod, R.slots, R.form[0] ? L"  " : L"", R.form);
+        appendf(L, K, L"Slots usados\t%d de %d%s%s\n", R.nmod, R.slots, R.form[0] ? L" \x00B7 " : L"", R.form);
         for (int i = 0; i < R.nmod; i++) {
             fmt_bytes(s1, 64, R.mod[i].bytes);
-            if (R.mod[i].speed > 0) appendf(L, K, L"  %s\t%s  %d MT/s\n", R.mod[i].locator[0] ? R.mod[i].locator : L"?", s1, R.mod[i].speed);
-            else                    appendf(L, K, L"  %s\t%s\n", R.mod[i].locator[0] ? R.mod[i].locator : L"?", s1);
+            if (R.mod[i].speed > 0) appendf(L, K, L"%s\t%s \x00B7 %d MT/s\n", R.mod[i].locator[0] ? R.mod[i].locator : L"?", s1, R.mod[i].speed);
+            else                    appendf(L, K, L"%s\t%s\n", R.mod[i].locator[0] ? R.mod[i].locator : L"?", s1);
         }
     } else {
-        appendf(L, K, L"Hardware\tN/A\n");
+        appendf(L, K, L"Módulos\tN/A\n");
     }
     if (R.installed > R.total && R.total > 0) {
         fmt_bytes(s1, 64, R.installed - R.total);
-        appendf(L, K, L"Reservada (hardware)\t%s", s1);
+        appendf(L, K, L"Reservada (hardware)\t%s\n", s1);
     }
+    size_t len = wcslen(L);
+    if (len && L[len - 1] == L'\n') L[len - 1] = 0;
 
     /* tooltip */
     if (pct >= 0) _snwprintf_s(s1, 64, _TRUNCATE, L"%.0f%%", pct); else wcscpy_s(s1, 64, field_missing(&R.used));

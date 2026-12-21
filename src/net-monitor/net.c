@@ -33,6 +33,8 @@ typedef struct {
     ULONG64  inOct, outOct, prevIn, prevOut;
     int      prevOk;
     Field    rx, tx;            /* bytes/s */
+    double   use;               /* % do link na amostra (o maior entre recebendo e enviando) */
+    int      useOk;             /* 0: link desconhecido */
     wchar_t  ipv4[64];
 } Iface;
 
@@ -174,10 +176,13 @@ static int scan(double dt)
             N.txSum += tx;
             double u = 0;
             /* link desconhecido vem como 0 ou como o máximo de 64 bits */
-            if (f->rxLink > 0 && f->rxLink != ~0ULL) u = rx * 8.0 / (double)f->rxLink;
-            if (f->txLink > 0 && f->txLink != ~0ULL && tx * 8.0 / (double)f->txLink > u) u = tx * 8.0 / (double)f->txLink;
+            int rxKnown = f->rxLink > 0 && f->rxLink != ~0ULL, txKnown = f->txLink > 0 && f->txLink != ~0ULL;
+            if (rxKnown) u = rx * 8.0 / (double)f->rxLink;
+            if (txKnown && tx * 8.0 / (double)f->txLink > u) u = tx * 8.0 / (double)f->txLink;
             u *= 100.0;
             if (u > 100) u = 100;
+            f->use = u;
+            f->useOk = (rxKnown || txKnown) && field_ok(&f->rx) && field_ok(&f->tx);
             if (u > best) { best = u; N.busiest = k; }
         }
         /* sem adaptador conectado o uso é 0, não desconhecido */
@@ -196,15 +201,17 @@ static void fmt_bits(wchar_t *out, size_t cap, double bps)
         _snwprintf_s(out, cap, _TRUNCATE, L"%.0f %s", bps, u[i]);
     else
         _snwprintf_s(out, cap, _TRUNCATE, L"%.1f %s", bps, u[i]);
+    fmt_comma(out);
 }
 
+/* "12 Mbit/s · 1,5 MiB/s" */
 static void fmt_rate(wchar_t *out, size_t cap, const Field *f)
 {
     if (!field_ok(f)) { wcsncpy_s(out, cap, field_missing(f), _TRUNCATE); return; }
     wchar_t b[32];
     fmt_bits(out, cap, f->v * 8.0);
     fmt_bytes(b, 32, f->v);
-    appendf(out, cap, L"  (%s/s)", b);
+    appendf(out, cap, L" \x00B7 %s/s", b);
 }
 
 /* --------------------------------------------------------- ciclo de vida */
@@ -247,48 +254,44 @@ static void net_sample(double dt, MonState *st)
     st->usage = field_ok(&N.usage) ? N.usage.v : -1;
     if (nup == 1)      wcsncpy_s(st->title, 128, N.i[only].desc, _TRUNCATE);
     else if (nup == 0) wcscpy_s(st->title, 128, L"Rede  (sem conexão)");
-    else               _snwprintf_s(st->title, 128, _TRUNCATE, L"Rede  (%d adaptadores conectados)", nup);
+    else               wcscpy_s(st->title, 128, L"Rede");
 
-    fmt_field(s1, 96, &N.usage, L"%.0f%%");
-    if (nup > 1 && N.busiest >= 0) appendf(L, C, L"Uso do link\t%s  (%s, o mais ocupado)\n", s1, N.i[N.busiest].alias);
-    else                           appendf(L, C, L"Uso do link\t%s\n", s1);
-    fmt_bits(s1, 96, N.rxSum * 8.0);
-    fmt_bytes(s2, 64, N.rxSum);
-    appendf(L, C, L"Recebendo\t%s  (%s/s)\n", s1, s2);
-    fmt_bits(s1, 96, N.txSum * 8.0);
-    fmt_bytes(s2, 64, N.txSum);
-    appendf(L, C, L"Enviando\t%s  (%s/s)\n", s1, s2);
-
-    wchar_t down[256] = L"";
+    /* um bloco por adaptador conectado */
+    int ndown = 0;
     for (int k = 0; k < MAX_IF; k++) {
         Iface *f = &N.i[k];
         if (!f->used) continue;
-        if (!f->up) { appendf(down, 256, L"%s%s", down[0] ? L", " : L"", f->alias); continue; }
-        if (nup > 1) appendf(L, C, L"%s\t%s\n", f->alias, f->desc);
-        else         appendf(L, C, L"%s\n", f->alias);
+        if (!f->up) { ndown++; continue; }
+        /* com um adaptador só, a descrição já é o título */
+        appendf(L, C, MON_SECTION L"%s\t%s\n", f->alias, nup > 1 ? f->desc : L"");
+        if (f->useOk) appendf(L, C, L"Uso do link\t" MON_METER L"%.1f" MON_METER L"%.0f%%\n", f->use, f->use);
+        else          appendf(L, C, L"Uso do link\tN/A\n");
+        fmt_rate(s1, 96, &f->rx);
+        appendf(L, C, L"Recebendo\t\x2193 %s\n", s1);
+        fmt_rate(s1, 96, &f->tx);
+        appendf(L, C, L"Enviando\t\x2191 %s\n", s1);
         if (f->rxLink > 0 && f->rxLink != ~0ULL) {
             fmt_bits(s1, 96, (double)f->rxLink);
             if (f->txLink != f->rxLink && f->txLink > 0 && f->txLink != ~0ULL) {
                 fmt_bits(s2, 64, (double)f->txLink);
-                appendf(L, C, L"  Link\t%s  (envio %s)\n", s1, s2);
+                appendf(L, C, L"Link\t%s \x00B7 envio %s\n", s1, s2);
             } else {
-                appendf(L, C, L"  Link\t%s\n", s1);
+                appendf(L, C, L"Link\t%s\n", s1);
             }
         } else {
-            appendf(L, C, L"  Link\tN/A\n");
+            appendf(L, C, L"Link\tN/A\n");
         }
-        if (nup > 1) {
-            fmt_rate(s1, 96, &f->rx);
-            appendf(L, C, L"  Recebendo\t%s\n", s1);
-            fmt_rate(s1, 96, &f->tx);
-            appendf(L, C, L"  Enviando\t%s\n", s1);
-        }
-        appendf(L, C, L"  IPv4\t%s\n", f->ipv4[0] ? f->ipv4 : L"N/A");
+        appendf(L, C, L"IPv4\t%s\n", f->ipv4[0] ? f->ipv4 : L"N/A");
         fmt_bytes(s1, 96, (double)f->inOct);
         fmt_bytes(s2, 64, (double)f->outOct);
-        appendf(L, C, L"  Total\t\x2193 %s  \x2191 %s  (desde que o adaptador ligou)\n", s1, s2);
+        /* contadores do adaptador: zeram quando ele é desligado ou o PC reinicia */
+        appendf(L, C, L"Desde que ligou\t\x2193 %s \x00B7 \x2191 %s\n", s1, s2);
     }
-    if (down[0]) appendf(L, C, L"Desconectados\t%s\n", down);
+    if (ndown) {
+        appendf(L, C, MON_SECTION L"Desconectados\n");
+        for (int k = 0; k < MAX_IF; k++)
+            if (N.i[k].used && !N.i[k].up) appendf(L, C, L"%s\t%s\n", N.i[k].alias, N.i[k].desc);
+    }
     size_t len = wcslen(L);
     if (len && L[len - 1] == L'\n') L[len - 1] = 0;
 

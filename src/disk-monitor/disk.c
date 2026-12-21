@@ -23,7 +23,7 @@
 typedef struct {
     int     present;
     wchar_t model[64];
-    wchar_t kind[48];           /* "SSD, NVMe, 476.9GiB" */
+    wchar_t kind[48];           /* "SSD · NVMe · 476,9 GiB" */
     DISK_PERFORMANCE prev;
     int     prevOk;
     Field   active, rd, wr, resp;
@@ -118,12 +118,12 @@ static void describe(HANDLE h, int n, Disk *d)
 
     d->kind[0] = 0;
     if (media) appendf(d->kind, 48, L"%s", media);
-    if (bus) appendf(d->kind, 48, L"%s%s", d->kind[0] ? L", " : L"", bus);
+    if (bus) appendf(d->kind, 48, L"%s%s", d->kind[0] ? L" \x00B7 " : L"", bus);
     union { DISK_GEOMETRY_EX g; BYTE raw[256]; } ge;
     if (DeviceIoControl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, NULL, 0, &ge, sizeof ge, &got, NULL)) {
         wchar_t s[32];
         fmt_bytes(s, 32, (double)ge.g.DiskSize.QuadPart);
-        appendf(d->kind, 48, L"%s%s", d->kind[0] ? L", " : L"", s);
+        appendf(d->kind, 48, L"%s%s", d->kind[0] ? L" \x00B7 " : L"", s);
     }
 }
 
@@ -233,6 +233,17 @@ static void fmt_rate(wchar_t *out, size_t cap, const Field *f)
     appendf(out, cap, L"/s");
 }
 
+/* "D:  [barra]  442,1 GiB livres de 465,8 GiB" */
+static void add_volume(wchar_t *L, size_t C, const Volume *v)
+{
+    if (!v->ok) { appendf(L, C, L"%c:\tN/A\n", v->letter); return; }
+    wchar_t fr[32], tot[32];
+    fmt_bytes(fr, 32, v->freeB);
+    fmt_bytes(tot, 32, v->total);
+    double used = v->total > 0 ? (v->total - v->freeB) * 100.0 / v->total : 0;
+    appendf(L, C, L"%c:\t" MON_METER L"%.1f" MON_METER L"%s livres de %s\n", v->letter, used, fr, tot);
+}
+
 static void disk_sample(double dt, MonState *st)
 {
     scan(dt);
@@ -246,65 +257,41 @@ static void disk_sample(double dt, MonState *st)
 
     st->usage = field_ok(&K.busiest) ? K.busiest.v : -1;
     if (ndisk == 1) wcsncpy_s(st->title, 128, K.d[only].model, _TRUNCATE);
-    else _snwprintf_s(st->title, 128, _TRUNCATE, L"Discos  (%d físicos)", ndisk);
+    else            wcscpy_s(st->title, 128, L"Discos");
 
-    fmt_field(s1, 64, &K.busiest, L"%.0f%%");
-    if (ndisk > 1 && K.busiestDisk >= 0) appendf(L, C, L"Tempo ativo\t%s  (disco %d, o mais ocupado)\n", s1, K.busiestDisk);
-    else                                 appendf(L, C, L"Tempo ativo\t%s\n", s1);
-    fmt_bytes(s1, 64, K.rdSum);
-    fmt_bytes(s2, 64, K.wrSum);
-    appendf(L, C, L"Leitura\t%s/s\n", s1);
-    appendf(L, C, L"Gravação\t%s/s\n", s2);
-
+    /* um bloco por disco: título, uso, velocidade e as letras com o espaço livre */
     for (int n = 0; n < MAX_DISKS; n++) {
         Disk *d = &K.d[n];
         if (!d->present) continue;
-        if (ndisk > 1) appendf(L, C, L"Disco %d\t%s\n", n, d->model);
-        else           appendf(L, C, L"Disco %d\n", n);
-        if (d->kind[0]) appendf(L, C, L"  Tipo\t%s\n", d->kind);
-        if (ndisk > 1) {
-            fmt_field(s1, 64, &d->active, L"%.0f%%");
-            appendf(L, C, L"  Tempo ativo\t%s\n", s1);
-            fmt_rate(s1, 64, &d->rd);
-            fmt_rate(s2, 64, &d->wr);
-            appendf(L, C, L"  Leitura / gravação\t%s / %s\n", s1, s2);
-        }
+        if (ndisk > 1)       appendf(L, C, MON_SECTION L"Disco %d \x00B7 %s\t%s\n", n, d->model, d->kind);
+        else if (d->kind[0]) appendf(L, C, L"Tipo\t%s\n", d->kind);
+        if (field_ok(&d->active))
+            appendf(L, C, L"Ativo\t" MON_METER L"%.1f" MON_METER L"%.0f%%\n", d->active.v, d->active.v);
+        else
+            appendf(L, C, L"Ativo\t%s\n", field_missing(&d->active));
+        fmt_rate(s1, 64, &d->rd);
+        fmt_rate(s2, 64, &d->wr);
+        appendf(L, C, L"Leitura / gravação\t%s \x00B7 %s\n", s1, s2);
         fmt_field(s1, 64, &d->resp, L"%.1f ms");
-        appendf(L, C, L"  Tempo de resposta\t%s\n", s1);
-        for (int i = 0; i < K.nvol; i++) {
-            Volume *v = &K.v[i];
-            if (v->disk != n) continue;
-            if (v->ok) {
-                fmt_bytes(s1, 64, v->freeB);
-                fmt_bytes(s2, 64, v->total);
-                appendf(L, C, L"  %c:\t%s livres de %s (%.0f%% usado)\n", v->letter, s1, s2,
-                        v->total > 0 ? (v->total - v->freeB) * 100.0 / v->total : 0);
-            } else {
-                appendf(L, C, L"  %c:\tN/A\n", v->letter);
-            }
-        }
+        appendf(L, C, L"Resposta\t%s\n", s1);
+        for (int i = 0; i < K.nvol; i++)
+            if (K.v[i].disk == n) add_volume(L, C, &K.v[i]);
     }
     /* volumes que não estão num disco só (RAID dinâmico, Espaços...) */
+    int other = 0;
     for (int i = 0; i < K.nvol; i++) {
         Volume *v = &K.v[i];
         if (v->disk >= 0 && v->disk < MAX_DISKS && K.d[v->disk].present) continue;
         if (!v->ok) continue;
-        fmt_bytes(s1, 64, v->freeB);
-        fmt_bytes(s2, 64, v->total);
-        appendf(L, C, L"%c:\t%s livres de %s\n", v->letter, s1, s2);
+        if (!other++) appendf(L, C, MON_SECTION L"Outros volumes\n");
+        add_volume(L, C, v);
     }
     size_t len = wcslen(L);
     if (len && L[len - 1] == L'\n') L[len - 1] = 0;
 
-    /* barras: tempo ativo por disco */
+    /* o tempo ativo de cada disco já tem barra no próprio bloco */
     st->nbars = 0;
-    for (int n = 0; n < MAX_DISKS && st->nbars < MON_MAX_BARS; n++) {
-        if (!K.d[n].present) continue;
-        st->bars[st->nbars] = field_ok(&K.d[n].active) ? K.d[n].active.v : 0;
-        _snwprintf_s(st->barNames[st->nbars], 8, _TRUNCATE, L"%d", n);
-        st->nbars++;
-    }
-    wcscpy_s(st->barsLabel, 32, L"Tempo ativo por disco (%)");
+    st->barsLabel[0] = 0;
 
     fmt_field(s1, 64, &K.busiest, L"%.0f%%");
     wchar_t r[32], w[32];
