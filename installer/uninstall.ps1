@@ -11,7 +11,7 @@ $apps = 'gpu-monitor', 'cpu-monitor', 'ram-monitor', 'disk-monitor', 'net-monito
 # Este script pode estar rodando de dentro de $dst: sai dela para poder apagá-la.
 Set-Location $env:TEMP
 
-# Com o PawnIO o cpu-monitor roda elevado: se o encerramento comum falhar, eleva só o taskkill.
+# Com um PawnIO antigo o cpu-monitor roda elevado: se o encerramento comum falhar, eleva só o taskkill.
 foreach ($p in @(Get-Process $apps -ErrorAction SilentlyContinue)) {
     try { Stop-Process -Id $p.Id -Force -ErrorAction Stop }
     catch {

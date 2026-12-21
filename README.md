@@ -72,7 +72,7 @@ Para **atualizar**, faça o mesmo com o zip da versão nova. O instalador fecha 
 
 Sem nada extra, o `cpu-monitor` mostra uso, frequência aproximada e memória. Para ter **temperatura, energia, frequência real por núcleo e tensão** em CPUs Intel, instale o [PawnIO](https://pawnio.eu), um driver aberto e assinado (o mesmo que o LibreHardwareMonitor usa). Depois, feche o `cpu-monitor` (clique direito → Sair) e abra de novo, ou reinicie o computador.
 
-Ler esses sensores exige administrador. Com o PawnIO instalado, o `cpu-monitor` se reabre elevado sozinho, e o Windows pode pedir confirmação do UAC no logon. Se você recusar, ele continua funcionando sem esses sensores.
+Com o PawnIO 2.x (testado na 2.2.0) os sensores funcionam sem administrador, e o `cpu-monitor` roda como usuário comum. Só se o PawnIO recusar o acesso, como nas versões antigas, o `cpu-monitor` se reabre como administrador sozinho, e aí o Windows pode pedir confirmação do UAC no logon. Se você recusar, ele continua funcionando sem esses sensores.
 
 ## Desinstalação
 
@@ -183,7 +183,7 @@ Para testar as leituras sem a bandeja (imprime duas amostras e os dados brutos):
 
 ```powershell
 .\build\gpu-monitor.exe --dump | Out-Host
-.\build\cpu-monitor.exe --dump | Out-Host      # rode elevado para ver os MSRs
+.\build\cpu-monitor.exe --dump | Out-Host      # MSRs: precisa do PawnIO (versões antigas: rode elevado)
 .\build\ram-monitor.exe --dump | Out-Host
 .\build\disk-monitor.exe --dump | Out-Host
 .\build\net-monitor.exe --dump | Out-Host

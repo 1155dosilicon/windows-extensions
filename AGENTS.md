@@ -9,7 +9,7 @@ Textos para o usuário, comentários e docs ficam em **pt-BR**. O README é a do
 ```powershell
 .\build.bat                                   # compila em build\ e monta dist\Monitores-<VERSION>\ + .zip
 .\build\cpu-monitor.exe --dump | Out-Host     # 2 amostras de 1 s + dados brutos, sem bandeja
-.\build\gpu-monitor.exe --dump | Out-Host     # (cpu: rode elevado para incluir os MSRs)
+.\build\gpu-monitor.exe --dump | Out-Host     # (cpu: MSRs com o PawnIO; versões antigas dele pedem elevação)
 .\build\disk-monitor.exe --dump | Out-Host    # idem para ram-monitor e net-monitor
 .\dist\Monitores-<VERSION>\Instalar.cmd       # instala de verdade (substitui a instalação do usuário)
 ```
@@ -90,7 +90,7 @@ Não reinvente isso no monitor.
   - o mutex `Local\1155dosilicon.<appId>`, que impede duas instâncias.
 
   O Windows também associa a posição do ícone na bandeja (`NotifyIconSettings`) ao caminho do `.exe`. Se algum desses nomes precisar mudar, o `install.ps1` tem que migrar o antigo.
-- **O `cpu-monitor` pode rodar elevado** (quando o PawnIO está instalado, ele se reabre com `runas` e `--no-elevate`). Por isso a janela libera mensagens do Explorer com `ChangeWindowMessageFilterEx`. Toda mensagem nova que venha de um processo não elevado precisa entrar nesse filtro. Os scripts encerram o processo com `taskkill` elevado quando o `Stop-Process` falha: mantenha isso.
+- **O `cpu-monitor` pode rodar elevado.** Com o PawnIO 2.x (testado na 2.2.0) os MSRs abrem sem administrador e ele roda como usuário comum. Mas, se o `msr_open()` devolver `MSR_NO_ADMIN` (PawnIO antigo), ele se reabre com `runas` e `--no-elevate`. Por isso a janela libera mensagens do Explorer com `ChangeWindowMessageFilterEx`. Toda mensagem nova que venha de um processo não elevado precisa entrar nesse filtro. Os scripts encerram o processo com `taskkill` elevado quando o `Stop-Process` falha: mantenha isso.
 - **MSRs só por leitura**, e só os que o módulo `IntelMSR.bin` permite (é uma lista fixa do PawnIO.Modules 0.2.11). Para ler um MSR novo, confirme que o módulo o aceita (senão `msr_read` falha e o campo fica `N/A`). Nunca escreva em MSR. Toda leitura MSR fica atrás de `msr_ready()`, e o caminho sem PawnIO precisa continuar completo.
 - **GPU = AMD ou NVIDIA, por backend.** A placa é a primeira do DXGI cujo `VendorId` tem um `GpuSensors` em `BACKENDS[]` (`0x1002` → `adl_sensors`, `0x10DE` → `nv_sensors`). Suportar outra marca (Intel, por exemplo) é um backend novo que implementa `sensors.h` e entra nessa lista, não um `if` por fabricante espalhado no `gpu.c`. Os dados genéricos (D3DKMT, PDH, DXGI) já servem para qualquer marca. Num backend, leitura que a placa não tem retorna 0 (vira `N/A`); campo opcional da interface (`pstate`) pode ser `NULL`, e aí a linha nem aparece no popup. `refresh` também é opcional: o `gpu.c` o chama uma vez por amostra, antes das leituras (o ADL lê ali a estrutura de desempenho que dá clocks, atividade e PCIe).
 - **NVIDIA: NVML primeiro, NVAPI de reserva.** As GeForce antigas (testado na GTX 550 Ti, driver 391.35) respondem "Not Supported" no NVML para clocks, uso, energia e PCIe, mas o NVAPI informa. Use só funções do NVAPI público (as do `nvapi_interface.h` do SDK aberto da NVIDIA) e confira a struct e a versão (`MAKE_NVAPI_VERSION`) no `nvapi.h` antes de chamar.
