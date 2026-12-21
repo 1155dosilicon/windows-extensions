@@ -62,7 +62,7 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
    - `tip`: o tooltip, até 127 caracteres;
    - `lines`: linhas `"Rótulo\tValor\n"`, num buffer de 4096 `wchar_t`. Use `appendf()`, que trunca com segurança. Rótulo com espaços à esquerda é uma sublinha indentada. Números vão no formato pt-BR (vírgula decimal, espaço antes da unidade): `fmt_bytes()` e `fmt_field()` já fazem isso, e `fmt_comma()` serve para texto montado à mão. Duas marcas opcionais (`mon.h`), usadas por todos os monitores para agrupar o popup:
      - `MON_SECTION L"Título\tDetalhe\n"` abre uma seção: título em semibold, detalhe em cinza à direita e espaço antes;
-     - `L"Rótulo\t" MON_METER L"42" MON_METER L"Texto\n"` desenha uma barra horizontal de 0 a 100 na ponta direita da linha (vermelha a partir de 90). O texto fica na coluna dos outros valores.
+     - `L"Rótulo\t" MON_METER L"42" MON_METER L"Texto\n"` desenha uma barra horizontal de 0 a 100 na ponta direita da linha (a partir de 90 fica vermelha, ou laranja quando a cor do monitor já é vermelha, por `alert_color()`). O texto fica na coluna dos outros valores.
 
      O `--dump` mostra a seção como `## Título` e a barra como `[42%]`.
    - `bars`/`nbars`/`barsLabel`: as barras no pé do popup (máximo de `MON_MAX_BARS` = 64). `barNames[i]` é opcional: vazio, a barra mostra o índice `i`.

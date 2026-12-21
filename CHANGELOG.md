@@ -2,11 +2,11 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
-## [Não publicado]
+## [1.5.0] - 2026-12-21
 
 - Popups reorganizados nos cinco monitores, para ficarem mais fáceis de ler:
   - informações agrupadas em seções com título em destaque e detalhe à direita (por exemplo `4 núcleos · 8 threads`);
-  - os valores principais ganham uma barra horizontal, que fica vermelha a partir de 90%;
+  - os valores principais ganham uma barra horizontal, que fica vermelha a partir de 90% (laranja na GPU, que já é vermelha);
   - números no formato brasileiro (`442,1 GiB`, `0 B/s`, `0,3 ms`), também nos tooltips.
 - **CPU:** seções Processador, Temperatura e energia e Sistema. Barras em uso, temperatura (até o Tjmax) e memória. O "Ativo há" virou "Ligado há", sem os segundos.
 - **GPU:** seções Uso (total e cada motor com barra), Memória (VRAM e compartilhada com barra) e Sensores.

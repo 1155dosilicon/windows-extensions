@@ -524,6 +524,15 @@ static const wchar_t *popline_next(const wchar_t *p, PopLine *l)
     return *e ? e + 1 : e;
 }
 
+/* Cor da barra quase cheia (MON_METER >= 90). Vermelho, ou laranja quando o
+ * monitor já é vermelho (GPU): senão o aviso não se distingue da barra normal. */
+static COLORREF alert_color(void)
+{
+    COLORREF a = D->accent;
+    if (GetRValue(a) > 200 && GetGValue(a) < 100 && GetBValue(a) < 100) return RGB(255, 140, 0);
+    return RGB(232, 72, 85);
+}
+
 static void fill_round(HDC dc, int l, int t, int r, int b, COLORREF c)
 {
     HBRUSH br = CreateSolidBrush(c);
@@ -619,7 +628,7 @@ static SIZE popup_layout(HDC dc, UINT dpi, int paint, RECT *client)
                     /* quase cheio: vermelho, como a barra de espaço do Explorer */
                     if (fw > 0)
                         fill_round(dc, mx, my, mx + max(fw, mh), my + mh,
-                                   ln.pct >= 90 ? RGB(232, 72, 85) : D->accent);
+                                   ln.pct >= 90 ? alert_color() : D->accent);
                 }
                 if (paint) {
                     SetTextColor(dc, pal.dim);
