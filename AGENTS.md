@@ -8,13 +8,14 @@ Textos para o usuário, comentários e docs ficam em **pt-BR**. O README é a do
 
 ```powershell
 .\build.bat                                   # compila em build\ e monta dist\Monitores-<VERSION>\ + .zip
+.\build-anvil.bat                             # o mesmo com o Clang do Anvil (llvm-mingw), sem Visual Studio
 .\build\cpu-monitor.exe --dump | Out-Host     # 2 amostras de 1 s + dados brutos, sem bandeja
 .\build\gpu-monitor.exe --dump | Out-Host     # (cpu: MSRs com o PawnIO; versões antigas dele pedem elevação)
 .\build\disk-monitor.exe --dump | Out-Host    # idem para ram-monitor e net-monitor
 .\dist\Monitores-<VERSION>\Instalar.cmd       # instala de verdade (substitui a instalação do usuário)
 ```
 
-O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer Prompt". Não existem testes automatizados: o `--dump` é o teste.
+O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer Prompt". O `build-anvil.bat` compila com o Clang do Anvil (`-Wall -Wextra`, CRT UCRT estática) e chama `build.bat --so-pacote` para montar o pacote, então a lista de arquivos do pacote continua só no `build.bat`. Os dois compiladores têm que terminar sem warning. Os headers do mingw-w64 não têm tudo o que o Windows SDK tem: o que faltar é declarado no próprio código, como o `src/gpu-monitor/d3dkmt.h` (D3DKMT, com o tamanho de cada estrutura conferido por `_Static_assert`). Não existem testes automatizados: o `--dump` é o teste.
 
 **Antes de dar uma tarefa por concluída:**
 
@@ -48,7 +49,9 @@ O `build.bat` acha o MSVC pelo `vswhere`, então não precisa de um "Developer P
 | `src/disk-monitor/disk.c` | `MonDesc` do disco: `\\.\PhysicalDriveN` aberto com acesso 0 a cada amostra, `IOCTL_DISK_PERFORMANCE` (tempo ativo, bytes, resposta), descrição por `IOCTL_STORAGE_QUERY_PROPERTY`, letras ligadas ao disco por `IOCTL_STORAGE_GET_DEVICE_NUMBER`. Uma barra por disco, com o número do disco como rótulo. |
 | `src/net-monitor/net.c` | `MonDesc` da rede: lista de adaptadores por `GetIfTable2Ex` sem estatísticas (só `HardwareInterface`, sem filtro/loopback), relida quando `NotifyIpInterfaceChange` avisa; contadores por `GetIfEntry2` de cada adaptador físico, casado pelo `NET_LUID`; IPv4 por `GetUnicastIpAddressTable`, relido quando `NotifyUnicastIpAddressChange` avisa |
 | `installer/` | Vai inteiro para o pacote. `install.ps1` instala de `$PSScriptRoot`; `uninstall.ps1` também é copiado para a pasta instalada. |
-| `build.bat` | Compilação e montagem do pacote. A lista de arquivos do pacote está aqui. |
+| `src/gpu-monitor/d3dkmt.h` | D3DKMT: no MSVC inclui o `<d3dkmthk.h>` do SDK; no mingw-w64 declara só o que o `gpu.c` usa, no layout x64 do SDK |
+| `build.bat` | Compilação com o MSVC e montagem do pacote. A lista de arquivos do pacote está aqui. |
+| `build-anvil.bat` | Compilação com o Clang do Anvil; monta o pacote chamando `build.bat --so-pacote` |
 | `.github/workflows/build.yml` | CI: compila em `windows-latest`; em tag `v*`, publica a versão |
 
 ### Como um monitor funciona

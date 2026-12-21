@@ -73,7 +73,6 @@ void fmt_field(wchar_t *out, size_t cap, const Field *f, const wchar_t *fmt)
 /* ------------------------------------------------------------- estado */
 
 static const MonDesc *D;
-static HINSTANCE      g_hi;
 static HWND           g_wnd, g_popup, g_strip;
 static UINT           g_msgTaskbarCreated;
 static UINT           g_msgStripSync;
@@ -1425,7 +1424,6 @@ static int run_dump(void)
 int mon_run(const MonDesc *d, HINSTANCE hi, LPWSTR cmdline)
 {
     D = d;
-    g_hi = hi;
     QueryPerformanceFrequency(&g_qpf);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 

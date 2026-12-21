@@ -12,6 +12,8 @@ for /f "tokens=1-3 delims=." %%a in ("%VERSION%") do (
     set "VER_PATCH=%%c"
 )
 set "PKG=dist\Monitores-%VERSION%"
+rem build-anvil.bat compila com o Clang do Anvil e chama este modo so para montar o pacote
+if /i "%~1"=="--so-pacote" goto :pacote
 
 where cl >nul 2>nul && goto :have_cl
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -57,7 +59,7 @@ cl %CFLAGS% src\net-monitor\net.c src\common\mon.c build\net-monitor.res /Fe:bui
 copy /y third_party\IntelMSR\IntelMSR.bin build\ >nul
 del build\*.obj build\*.res build\*.ico build\mkicon.exe 2>nul
 
-rem ---- pacote
+:pacote
 if exist "%PKG%" rmdir /s /q "%PKG%"
 mkdir "%PKG%" || exit /b 1
 copy /y build\gpu-monitor.exe "%PKG%\" >nul || exit /b 1
