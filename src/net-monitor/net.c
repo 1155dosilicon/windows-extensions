@@ -102,11 +102,13 @@ static void read_ipv4(void)
 
 /* Relê a lista de adaptadores físicos. O nível sem estatísticas (Windows 10
  * 1703+) não consulta o driver de cada interface; os contadores vêm depois,
- * só dos físicos, pelo GetIfEntry2. */
+ * só dos físicos, pelo GetIfEntry2. O valor 2 é MibIfTableNormalWithoutStatistics
+ * do Windows SDK, que os headers do mingw-w64 (Clang do Anvil) não têm. */
+#define IF_TABLE_NO_STATS ((MIB_IF_TABLE_LEVEL)2)
 static int enumerate(void)
 {
     MIB_IF_TABLE2 *t = NULL;
-    if (GetIfTable2Ex(MibIfTableNormalWithoutStatistics, &t) != NO_ERROR) {
+    if (GetIfTable2Ex(IF_TABLE_NO_STATS, &t) != NO_ERROR) {
         t = NULL;
         if (GetIfTable2(&t) != NO_ERROR) return 0;
     }

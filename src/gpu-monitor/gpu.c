@@ -13,7 +13,7 @@
 #define COBJMACROS
 #include "../common/mon.h"
 #include <winternl.h>
-#include <d3dkmthk.h>
+#include "d3dkmt.h"
 #include <dxgi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
