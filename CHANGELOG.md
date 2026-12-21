@@ -2,6 +2,13 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.4.0] - 2026-12-21
+
+- Nova fonte: a **Faixa na barra** e o popup trocam a `Consolas` pela **Segoe UI Variable**, a mesma do relógio e da barra do Windows 11:
+  - números da faixa e valores do popup em `Segoe UI Variable Text`, título do popup em `Segoe UI Variable Text Semibold` e textos pequenos em `Segoe UI Variable Small`;
+  - no Windows 10, que não tem a Segoe UI Variable, os monitores usam a `Segoe UI`.
+- O percentual da faixa agora fica alinhado à direita: os algarismos da nova fonte têm larguras diferentes, e assim o `%` não se mexe quando o valor muda.
+
 ## [1.3.0] - 2026-12-01
 
 - Novo modo padrão **Faixa na barra** (`[símbolo] XX%`), exibido diretamente na barra de tarefas com fundo transparente, destaque suave ao passar o mouse e fonte monoespaçada (`Consolas`) de largura fixa para não tremer conforme o valor muda:
