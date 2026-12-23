@@ -2,6 +2,13 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [1.5.1] - 2026-12-22
+
+- O menu **Exibição** agora troca os cinco monitores de uma vez. Antes ele só mudava o monitor clicado, e os outros continuavam na área oculta da bandeja. Para mudar apenas um, use **Exibição → Só neste monitor**.
+- O percentual da **Faixa na barra** fica encostado no símbolo do próprio monitor. Alinhado à direita, um valor como `5%` parecia ser do monitor vizinho. O `%` só muda de lugar quando muda a quantidade de algarismos.
+- Se o Windows recusar o ícone da bandeja, o monitor tenta de novo na próxima leitura, em vez de sumir.
+- Para quem desenvolve: o `build-anvil.bat` compila tudo com o Clang do Anvil, sem Visual Studio.
+
 ## [1.5.0] - 2026-12-21
 
 - Popups reorganizados nos cinco monitores, para ficarem mais fáceis de ler:

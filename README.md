@@ -34,7 +34,7 @@ Foram feitos e testados com um **Xeon E3-1270 V2** (Ivy Bridge), uma **AMD Radeo
 |---|---|
 | Passar o mouse | Destaque suave na faixa da barra (ou tooltip com o resumo nos modos de bandeja) |
 | Clique | Popup com todos os detalhes, atualizado ao vivo |
-| Clique direito | Menu: intervalo de atualização, modo de exibição (faixa na barra com símbolo + %, cilindro ou percentual na bandeja), posição na barra (esquerda ou direita), iniciar com o Windows, Gerenciador de Tarefas, sair |
+| Clique direito | Menu: intervalo de atualização, modo de exibição (faixa na barra com símbolo + %, cilindro ou percentual na bandeja; vale para os cinco monitores, ou só para um em **Só neste monitor**), posição na barra (esquerda ou direita), iniciar com o Windows, Gerenciador de Tarefas, sair |
 
 <p align="center">
   <img src="docs/img/popup-cpu.png" alt="Popup do monitor de CPU" width="48%">
@@ -87,7 +87,7 @@ Ficam no menu do clique direito e são salvas em `HKCU\Software\1155dosilicon\<a
 | Opção | Valor no registro | Padrão | Descrição |
 |---|---|---|---|
 | Atualização | `UpdateInterval` | `1` | Duração de cada intervalo medido (1, 2, 3, 5 ou 10 s) |
-| Exibição | `IconMode` | `2` | `0` = cilindro (bandeja), `1` = percentual (bandeja), `2` = faixa na barra (`[símbolo] XX%`) |
+| Exibição | `IconMode` | `2` | `0` = cilindro (bandeja), `1` = percentual (bandeja), `2` = faixa na barra (`[símbolo] XX%`). O menu troca os cinco monitores juntos; **Só neste monitor** troca apenas o clicado |
 | Posição na barra | `HKCU\Software\1155dosilicon\StripSide` | `1` | Compartilhada entre os cinco monitores: `0` = esquerda, `1` = direita (junto à bandeja) |
 | Iniciar com o Windows | `HKCU\…\Run\1155dosilicon.<app>` | ligado | |
 
