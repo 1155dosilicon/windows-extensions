@@ -25,6 +25,9 @@
 #define CMD_MODE_CYL   110
 #define CMD_MODE_PCT   111
 #define CMD_MODE_STRIP 112
+#define CMD_ONE_CYL    115   /* os mesmos três modos, só neste monitor */
+#define CMD_ONE_PCT    116
+#define CMD_ONE_STRIP  117
 #define CMD_SIDE_LEFT  120
 #define CMD_SIDE_RIGHT 121
 #define CMD_IVAL_BASE  200   /* 200 + segundos */
@@ -384,6 +387,7 @@ static void strip_update(int forcePos);
 static void strip_hide(void);
 static void strip_notify_peers(void);
 static void strip_free(void);
+static void mode_put_all(DWORD mode);
 
 static void tray_update(int add)
 {
@@ -412,13 +416,17 @@ static void tray_update(int add)
         wcsncpy_s(g_nid.szTip, 128, D->label, _TRUNCATE);
         g_nid.hIcon = g_icon;
         g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP | NIF_MESSAGE;
-        Shell_NotifyIconW(NIM_ADD, &g_nid);
-        g_nid.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
-        g_trayAdded = 1;
+        /* O NIM_ADD falha se o ícone já existe (aí o NIM_MODIFY serve) ou se o
+         * Explorer não respondeu a tempo: nesse caso a próxima amostra tenta de
+         * novo, senão o monitor sumiria da barra e da bandeja. */
+        g_trayAdded = Shell_NotifyIconW(NIM_ADD, &g_nid) || Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+        if (g_trayAdded) {
+            g_nid.uVersion = NOTIFYICON_VERSION_4;
+            Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+        }
         newIcon = 0;   /* o ícone foi junto */
     }
-    if (newIcon || wcscmp(tip, g_nid.szTip)) {   /* senão nada mudou: o Explorer nem é chamado */
+    if (g_trayAdded && (newIcon || wcscmp(tip, g_nid.szTip))) {   /* senão nada mudou: o Explorer nem é chamado */
         wcscpy_s(g_nid.szTip, 128, tip);
         g_nid.hIcon = g_icon;
         g_nid.uFlags = NIF_TIP | NIF_SHOWTIP | (newIcon ? NIF_ICON : 0);
@@ -846,6 +854,7 @@ static void show_menu(int x, int y)
     HMENU m  = CreatePopupMenu();
     HMENU mi = CreatePopupMenu();
     HMENU mm = CreatePopupMenu();
+    HMENU mo = CreatePopupMenu();
     HMENU ms = CreatePopupMenu();
     static const DWORD ivals[] = { 1, 2, 3, 5, 10 };
     for (int i = 0; i < 5; i++) {
@@ -854,9 +863,16 @@ static void show_menu(int x, int y)
         AppendMenuW(mi, MF_STRING | (g_interval == ivals[i] ? MF_CHECKED : 0),
                     CMD_IVAL_BASE + ivals[i], t);
     }
-    AppendMenuW(mm, MF_STRING | (g_mode == 2 ? MF_CHECKED : 0), CMD_MODE_STRIP, L"Faixa na barra");
-    AppendMenuW(mm, MF_STRING | (g_mode == 0 ? MF_CHECKED : 0), CMD_MODE_CYL,   L"Cilindro (bandeja)");
-    AppendMenuW(mm, MF_STRING | (g_mode == 1 ? MF_CHECKED : 0), CMD_MODE_PCT,   L"Percentual (bandeja)");
+    static const struct { DWORD mode; const wchar_t *name; } modes[] = {
+        { 2, L"Faixa na barra" }, { 0, L"Cilindro (bandeja)" }, { 1, L"Percentual (bandeja)" }
+    };
+    for (int i = 0; i < 3; i++) {
+        UINT fl = MF_STRING | (g_mode == modes[i].mode ? MF_CHECKED : 0);
+        AppendMenuW(mm, fl, CMD_MODE_CYL + modes[i].mode, modes[i].name);
+        AppendMenuW(mo, fl, CMD_ONE_CYL + modes[i].mode, modes[i].name);
+    }
+    AppendMenuW(mm, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(mm, MF_POPUP, (UINT_PTR)mo, L"Só neste monitor");
 
     AppendMenuW(ms, MF_STRING | (g_stripSide == 0 ? MF_CHECKED : 0), CMD_SIDE_LEFT,  L"Esquerda");
     AppendMenuW(ms, MF_STRING | (g_stripSide == 1 ? MF_CHECKED : 0), CMD_SIDE_RIGHT, L"Direita (junto à bandeja)");
@@ -882,7 +898,14 @@ static void show_menu(int x, int y)
     else if (cmd == CMD_AUTOSTART) autostart_set(!autostart_get());
     else if (cmd == CMD_EXIT) DestroyWindow(g_wnd);
     else if (cmd == CMD_MODE_CYL || cmd == CMD_MODE_PCT || cmd == CMD_MODE_STRIP) {
+        /* vale para os cinco: na área oculta, trocar um por um fazia parecer
+         * que os outros não voltavam para a barra */
         g_mode = cmd - CMD_MODE_CYL;
+        mode_put_all(g_mode);
+        tray_update(0);
+        strip_notify_peers();
+    } else if (cmd == CMD_ONE_CYL || cmd == CMD_ONE_PCT || cmd == CMD_ONE_STRIP) {
+        g_mode = cmd - CMD_ONE_CYL;
         reg_put(L"IconMode", g_mode);
         tray_update(0);
     } else if (cmd == CMD_SIDE_LEFT || cmd == CMD_SIDE_RIGHT) {
@@ -911,7 +934,7 @@ static void    *g_sbits, *g_tbits;
 static int      g_sW, g_sH, g_tW, g_tH;
 static HFONT    g_sfont;
 static UINT     g_sfontDpi;
-static int      g_sTextW;
+static int      g_sTextW, g_sDigitW;
 static int      g_stripHover;
 static int      g_stripCurX, g_stripCurY, g_stripCurW, g_stripCurH;
 static int      g_syncPending;
@@ -939,6 +962,28 @@ static void strip_notify_peers(void)
         HWND hw = FindWindowW(cls, NULL);
         if (hw) PostMessageW(hw, g_msgStripSync, 0, 0);
     }
+}
+
+/* Grava o modo de exibição dos cinco monitores; quem está aberto o relê no
+ * strip_notify_peers(), e quem está fechado, ao abrir. */
+static void mode_put_all(DWORD mode)
+{
+    for (int i = 0; i < STRIP_COUNT; i++) {
+        wchar_t k[128];
+        _snwprintf_s(k, 128, _TRUNCATE, SHARED_KEY L"\\%s", STRIP_ORDER[i]);
+        RegSetKeyValueW(HKEY_CURRENT_USER, k, L"IconMode", REG_DWORD, &mode, sizeof mode);
+    }
+}
+
+/* Aviso de outro monitor: a faixa dele apareceu, sumiu ou mudou de largura, ou
+ * uma preferência que vale para todos (exibição, posição) mudou. */
+static void peers_sync(void)
+{
+    g_stripSide = shared_reg_get(L"StripSide", 1, 0, 1);
+    DWORD mode = reg_get(L"IconMode", 2, 0, 2);
+    int changed = mode != g_mode;
+    g_mode = mode;
+    if (changed || g_mode == 2) tray_update(g_mode == 2);
 }
 
 static void strip_free(void)
@@ -974,10 +1019,15 @@ static int strip_ensure_font(UINT dpi)
     HDC dc = GetDC(NULL);
     HGDIOBJ of = SelectObject(dc, g_sfont);
     SIZE sz = { 0, 0 };
-    GetTextExtentPoint32W(dc, L"100%", 4, &sz);
+    g_sDigitW = 0;
+    for (wchar_t c = L'0'; c <= L'9'; c++) {
+        GetTextExtentPoint32W(dc, &c, 1, &sz);
+        g_sDigitW = max(g_sDigitW, (int)sz.cx);
+    }
+    GetTextExtentPoint32W(dc, L"%", 1, &sz);
     SelectObject(dc, of);
     ReleaseDC(NULL, dc);
-    g_sTextW = sz.cx + SC(2);
+    g_sTextW = 3 * g_sDigitW + sz.cx + SC(2);   /* "100%" */
     return 1;
 }
 
@@ -1063,10 +1113,16 @@ static int strip_render(UINT dpi, int w, int h, int padX, int gap, int iw, int i
     wchar_t txt[16];
     if (val >= 0) _snwprintf_s(txt, 16, _TRUNCATE, L"%d%%", val);
     else          wcscpy_s(txt, 16, L"\x2014");
-    /* À direita: os algarismos da Segoe UI têm larguras diferentes, e assim o
-     * "%" fica parado quando o valor muda. */
-    RECT tr = { 0, 0, g_sTextW - SC(1), h };
-    DrawTextW(g_tdc, txt, -1, &tr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    /* Encostado no símbolo, para o número não parecer do monitor vizinho. Os
+     * algarismos da Segoe UI têm larguras diferentes: cada um ocupa uma célula
+     * fixa, e o "%" só anda quando muda a quantidade de algarismos. */
+    RECT tr = { 0, 0, g_sTextW, h };
+    for (const wchar_t *c = txt; *c; c++) {
+        int digit = *c >= L'0' && *c <= L'9';
+        tr.right = digit ? tr.left + g_sDigitW : g_sTextW;
+        DrawTextW(g_tdc, c, 1, &tr, (digit ? DT_CENTER : DT_LEFT) | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+        tr.left = tr.right;
+    }
     GdiFlush();
     SelectObject(g_tdc, of);
 
@@ -1276,8 +1332,7 @@ static void CALLBACK fg_win_event(HWINEVENTHOOK hook, DWORD ev, HWND hwnd,
 static LRESULT CALLBACK strip_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == g_msgStripSync && msg) {
-        g_stripSide = shared_reg_get(L"StripSide", 1, 0, 1);
-        if (g_mode == 2) strip_update(1);
+        peers_sync();
         return 0;
     }
     switch (msg) {
@@ -1317,8 +1372,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     if (msg == g_msgStripSync && msg) {
-        g_stripSide = shared_reg_get(L"StripSide", 1, 0, 1);
-        if (g_mode == 2) strip_update(1);
+        peers_sync();
         return 0;
     }
     switch (msg) {
